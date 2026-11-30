@@ -1,0 +1,342 @@
+import { h, ar, esc, toast, progressBar, fmtDate } from './ui.js';
+import { sb, session, loadSession } from './db.js';
+import { course, el, lessonElements, nextLesson, quranRef, courseElements } from './content.js';
+import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, startLesson, isMastered, syncFromServer } from './store.js';
+import { play, playSequence, stop, settings, hasAudio } from './audio.js';
+import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
+import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS } from './config.js';
+
+const STATUS = { passed: ['пройден', 'ok'], current: ['текущий', ''], open: ['доступен', ''], locked: ['закрыт', 'grey'] };
+
+// ---------- вход ----------
+export function viewAuth(root) {
+  let mode = 'login';
+  const render = () => {
+    root.innerHTML = '';
+    const form = h('form.card.stack', { style: 'max-width:440px;margin:30px auto' });
+    form.append(h('h1', mode === 'login' ? 'Вход' : mode === 'signup' ? 'Регистрация' : 'Восстановление пароля'));
+    if (mode === 'signup') form.append(h('label', 'Имя'), h('input', { name: 'name', required: true, autocomplete: 'name' }));
+    form.append(h('label', 'Электронная почта'), h('input', { name: 'email', type: 'email', required: true, autocomplete: 'email' }));
+    if (mode !== 'reset') form.append(h('label', 'Пароль (не короче 6 символов)'), h('input', { name: 'password', type: 'password', minlength: 6, required: true, autocomplete: mode === 'login' ? 'current-password' : 'new-password' }));
+    const msg = h('p.small');
+    form.append(h('button.btn', { type: 'submit', style: 'width:100%' }, mode === 'login' ? 'Войти' : mode === 'signup' ? 'Зарегистрироваться' : 'Отправить ссылку'), msg);
+    const links = h('div.row.small');
+    if (mode !== 'login') links.append(h('a', { href: '#', onclick: (e) => { e.preventDefault(); mode = 'login'; render(); } }, 'Уже есть аккаунт — войти'));
+    if (mode !== 'signup') links.append(h('a', { href: '#', onclick: (e) => { e.preventDefault(); mode = 'signup'; render(); } }, 'Регистрация'));
+    if (mode === 'login') links.append(h('a', { href: '#', onclick: (e) => { e.preventDefault(); mode = 'reset'; render(); } }, 'Забыли пароль?'));
+    form.append(links);
+    form.onsubmit = async (e) => {
+      e.preventDefault();
+      const f = new FormData(form);
+      const email = f.get('email').trim(), password = f.get('password');
+      msg.textContent = '…'; msg.className = 'small muted';
+      const redirect = location.href.split('#')[0];
+      let res;
+      if (mode === 'login') res = await sb.auth.signInWithPassword({ email, password });
+      else if (mode === 'signup') res = await sb.auth.signUp({ email, password, options: { data: { full_name: f.get('name').trim() }, emailRedirectTo: redirect } });
+      else res = await sb.auth.resetPasswordForEmail(email, { redirectTo: redirect });
+      if (res.error) { msg.textContent = translateError(res.error.message); msg.className = 'small feedback bad'; return; }
+      if (mode === 'signup' && !res.data.session) { msg.textContent = 'Письмо для подтверждения отправлено на почту. Откройте ссылку из письма, затем войдите.'; msg.className = 'small feedback ok'; return; }
+      if (mode === 'reset') { msg.textContent = 'Ссылка для смены пароля отправлена на почту.'; msg.className = 'small feedback ok'; return; }
+      location.hash = '#/';
+    };
+    root.append(form, h('p.muted.small', { style: 'text-align:center' }, 'Прогресс сохраняется в вашем аккаунте и доступен с любого устройства.'));
+  };
+  render();
+}
+
+function translateError(m) {
+  if (/Invalid login/i.test(m)) return 'Неверная почта или пароль.';
+  if (/Email not confirmed/i.test(m)) return 'Почта ещё не подтверждена — откройте ссылку из письма.';
+  if (/already registered/i.test(m)) return 'Этот адрес уже зарегистрирован.';
+  if (/rate limit/i.test(m)) return 'Слишком много писем за короткое время. Попробуйте позже.';
+  return m;
+}
+
+export function viewNewPassword(root) {
+  root.innerHTML = '';
+  const form = h('form.card.stack', { style: 'max-width:440px;margin:30px auto' }, h('h1', 'Новый пароль'),
+    h('input', { name: 'password', type: 'password', minlength: 6, required: true }), h('button.btn', { type: 'submit' }, 'Сохранить'));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    const { error } = await sb.auth.updateUser({ password: new FormData(form).get('password') });
+    if (error) return toast(error.message);
+    toast('Пароль изменён'); location.hash = '#/';
+  };
+  root.append(form);
+}
+
+// ---------- главная / кабинет ученика ----------
+export async function viewHome(root) {
+  root.innerHTML = '';
+  const name = session.profile?.full_name;
+  const lessons = course.lessons;
+  const passed = lessons.filter((l) => state.progress[l.id]?.status === 'passed').length;
+  const current = lessons.find((l) => ['current', 'open'].includes(lessonStatus(l)));
+  const due = dueElements(10);
+  const pct = masteryPercent();
+
+  root.append(h('h1', name ? `Ас-саляму алейкум, ${name}!` : 'Ас-саляму алейкум!'));
+  const stats = h('div.stats',
+    h('div.stat', h('span.muted.small', 'Освоено элементов'), h('b', pct + '%'), progressBar(pct)),
+    h('div.stat', h('span.muted.small', 'Пройдено уроков'), h('b', `${passed} из ${lessons.length}`)),
+    h('div.stat', h('span.muted.small', 'Подтверждено чтение'), h('b', { id: 'read-stat' }, '…'), h('span.muted.small', 'преподавателем')));
+  root.append(stats);
+
+  if (current) root.append(h('div.card.spread', h('div', h('span.muted.small', 'Текущий урок'), h('h3', { style: 'margin:2px 0' }, current.title)),
+    h('a.btn', { href: `#/lesson/${current.id}` }, state.progress[current.id] ? 'Продолжить' : 'Начать')));
+  else root.append(h('div.card.info', 'Все доступные уроки пройдены. Новые модули появятся после проверки материала по книге.'));
+
+  if (due.length && passed) {
+    root.append(h('div.card', h('div.spread', h('h3', { style: 'margin:0' }, 'Рекомендуем повторить'), h('a.btn.secondary', { href: '#/review' }, 'Повторить')),
+      h('div.row', { style: 'margin-top:8px' }, due.map((e) => h('span.badge', { style: 'font-size:26px;line-height:1.9;padding:0 12px;background:#fff;border:1px solid var(--line);color:var(--ink)' }, ar(e.ar))))));
+  }
+
+  for (const m of course.data.modules) {
+    const card = h('div.card', h('div.spread', h('h2', { style: 'margin:0' }, m.title), m.status === 'draft' ? h('span.badge.warn', 'черновик, сверяется с книгой') : null));
+    const ul = h('ul.lesson-list');
+    for (const l of m.lessons) {
+      const st = lessonStatus(l);
+      const [txt, cls] = STATUS[st];
+      const p = state.progress[l.id];
+      ul.append(h('li', { class: st === 'locked' ? 'locked' : '' },
+        h('div', st === 'locked' ? h('span', l.title) : h('a', { href: `#/lesson/${l.id}` }, l.title), p?.best ? h('span.muted.small', ` · лучший тест ${p.best}%`) : null, p?.note ? h('span.muted.small', ` · ${p.note}`) : null),
+        h('span.badge' + (cls ? '.' + cls : ''), txt)));
+    }
+    card.append(ul);
+    root.append(card);
+  }
+  root.append(h('p.muted.small', course.data.note));
+
+  // подтверждённое чтение
+  const { data } = await sb.from('submissions').select('element_id,verdict').eq('student_id', session.user.id).eq('verdict', 'correct').then((r) => r, () => ({ data: null }));
+  const readable = courseElements().filter((e) => e.kind !== 'letter');
+  const ok = new Set((data || []).map((r) => r.element_id));
+  const box = root.querySelector('#read-stat');
+  if (box) box.textContent = data ? `${readable.filter((e) => ok.has(e.id)).length} из ${readable.length}` : '—';
+}
+
+// ---------- урок ----------
+export function viewLesson(root, lessonId, tab = 'learn') {
+  const lesson = course.lessonById.get(lessonId);
+  root.innerHTML = '';
+  if (!lesson) { root.append(h('p', 'Урок не найден.'), h('a', { href: '#/' }, 'На главную')); return; }
+  const st = lessonStatus(lesson);
+  if (st === 'locked') {
+    root.append(h('h1', lesson.title), h('div.card.notice', 'Урок откроется после успешного теста предыдущего урока.'), h('a.btn', { href: '#/' }, 'К урокам'));
+    return;
+  }
+  startLesson(lesson.id);
+  const practiced = localStorage.getItem(`ms:${session.user.id}:practiced:${lesson.id}`) === '1' || state.progress[lesson.id]?.status === 'passed';
+  root.append(h('div.spread', h('h1', lesson.title), h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0])));
+  const tabs = h('div.tabs');
+  const tabList = lesson.kind === 'intro' ? [['learn', '1. Вступление'], ['test', 'Входной тест']] : [['learn', '1. Изучение'], ['practice', '2. Упражнения'], ['test', '3. Тест']];
+  for (const [id, label] of tabList) tabs.append(h('a', { href: `#/lesson/${lesson.id}/${id}`, class: tab === id ? 'active' : '' }, label));
+  root.append(tabs);
+  const body = h('div');
+  root.append(body);
+
+  if (tab === 'learn') return renderLearn(body, lesson);
+  if (tab === 'practice') {
+    return runSequence(body, buildPractice(lesson), { lesson, title: 'Упражнения', onDone: (res) => {
+      localStorage.setItem(`ms:${session.user.id}:practiced:${lesson.id}`, '1');
+      const ok = res.filter((r) => r.ok).length;
+      body.innerHTML = '';
+      body.append(h('div.card.stack', h('h2', 'Упражнения выполнены'), h('p', `Верно с первого раза: ${ok} из ${res.length}.`),
+        h('div.row', h('a.btn', { href: `#/lesson/${lesson.id}/test` }, 'Перейти к тесту'), h('a.btn.secondary', { href: `#/lesson/${lesson.id}/practice`, onclick: () => setTimeout(() => viewLesson(root, lesson.id, 'practice')) }, 'Ещё раз'))));
+    } });
+  }
+  if (tab === 'test') {
+    if (lesson.kind !== 'intro' && !practiced) {
+      body.append(h('div.card.notice', 'Сначала выполните упражнения этого урока — тест откроется после них.'), h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям'));
+      return;
+    }
+    return renderTest(body, lesson, root);
+  }
+}
+
+function playerBar(ids) {
+  const speed = h('select', { onchange: (e) => (settings.speed = Number(e.target.value)) },
+    h('option', { value: '1', selected: settings.speed === 1 }, 'обычная скорость'), h('option', { value: '0.75', selected: settings.speed === 0.75 }, 'замедленно 0,75×'));
+  const rep = h('select', { onchange: (e) => (settings.repeat = e.target.value) },
+    h('option', { value: '1', selected: settings.repeat === '1' }, 'повтор: 1 раз'), h('option', { value: '3', selected: settings.repeat === '3' }, 'повтор: 3 раза'), h('option', { value: 'loop', selected: settings.repeat === 'loop' }, 'повтор: без конца'));
+  const available = ids.filter(hasAudio);
+  const all = h('button.btn.sm', { type: 'button', disabled: !available.length, onclick: () => playSequence(available, (id) => {
+    document.querySelectorAll('.tile.playing').forEach((t) => t.classList.remove('playing'));
+    if (id) document.querySelector(`.tile[data-id="${id}"]`)?.classList.add('playing');
+  }) }, '▶ Весь урок подряд');
+  return h('div.card.playerbar', all, h('button.btn.sm.secondary', { type: 'button', onclick: stop }, '■ Стоп'), speed, rep,
+    available.length < ids.length ? h('span.muted', `записей чтеца: ${available.length} из ${ids.length}`) : null);
+}
+
+function tile(e, showLabel) {
+  const t = h('div.tile', { 'data-id': e.id, class: hasAudio(e.id) ? '' : 'noaudio', role: 'button', tabindex: 0, title: 'Нажмите, чтобы услышать' },
+    ar(e.ar), h('span.lbl', showLabel ? e.label : (hasAudio(e.id) ? '▶' : '')));
+  const go = async () => { if (!hasAudio(e.id)) return toast('Запись чтеца ещё не загружена'); t.classList.add('playing'); await play(e.id); t.classList.remove('playing'); };
+  t.onclick = go; t.onkeydown = (k) => (k.key === 'Enter' || k.key === ' ') && go();
+  return t;
+}
+
+function renderLearn(body, lesson) {
+  body.append(h('div.card.stack', (lesson.text || []).map((p) => h('p', { style: 'margin:0' }, p))));
+  if (lesson.kind === 'intro') {
+    const alpha = course.data.alphabet;
+    body.append(playerBar(alpha.map((a) => a.id)));
+    body.append(h('div.grid', alpha.map((a) => tile(a, true))));
+    body.append(h('div.card.row', h('button.btn', { type: 'button', onclick: () => { setLessonResult(lesson.id, 100, true); toast('Вступление завершено'); location.hash = `#/lesson/${nextLesson(lesson.id).id}`; } }, 'Завершить вступление'),
+      h('a.btn.secondary', { href: `#/lesson/${lesson.id}/test` }, 'Я знаю буквы — входной тест')));
+    return;
+  }
+  const ids = [...(lesson.letters || []).map((l) => l.audio), ...(lesson.items || []).map((i) => i.id)];
+  body.append(playerBar(ids));
+  for (const L of lesson.letters || []) {
+    body.append(h('div.card',
+      h('div.big-letter', { lang: 'ar' }, L.ar),
+      h('div.row', { style: 'justify-content:center' }, h('b', { style: 'font-size:22px' }, L.label), hasAudio(L.audio) ? h('button.btn.secondary', { type: 'button', onclick: () => play(L.audio) }, '▶ Название буквы') : h('span.notice', 'запись ожидается')),
+      L.forms?.length > 1 ? [h('p.muted.small', { style: 'text-align:center;margin-top:12px' }, 'Формы буквы в слове:'), h('div.forms', L.forms.map((f) => h('span', { lang: 'ar' }, f)))] : null));
+  }
+  if (lesson.marks) body.append(h('div.card', h('h3', 'Огласовки'), h('div.grid', lesson.marks.map((m) => h('div.tile', { style: 'cursor:default' }, ar(m.ar), h('span.lbl', m.label))))));
+  const items = (lesson.items || []).map((i) => el(i.id));
+  if (lesson.kind === 'review') {
+    const all = course.lessons.filter((l) => l.module === lesson.module).flatMap(lessonElements).filter((e) => e.kind !== 'letter');
+    body.append(h('h2', 'Всё пройденное в модуле'), h('div.grid', all.map((e) => tile(e, settings.translit))));
+  }
+  if (items.length) body.append(h('h2', lesson.kind === 'review' ? 'Новое слово для чтения' : 'Слоги и сочетания'), h('p.muted.small', 'Нажмите на элемент, чтобы услышать чтеца. Повторите вслух после него.'), h('div.grid', items.map((e) => tile(e, settings.translit))));
+  const qs = items.filter((e) => e.quran);
+  if (qs.length) body.append(h('p.small.muted', 'Слова из Корана: ', qs.map((e, i) => [i ? '; ' : '', ar(e.ar), ' — ', quranRef(e)])));
+  if (lesson.readToTeacher) {
+    body.append(h('h2', 'Прочитайте преподавателю'), h('p.muted.small', 'Запишите каждое слово и отправьте. Модуль считается освоенным по чтению после оценки преподавателя.'));
+    for (const id of lesson.readToTeacher) { const e = el(id); body.append(h('div.card', h('div.prompt', ar(e.ar)), recorderWidget(e, lesson))); }
+  }
+  body.append(h('div.row', { style: 'margin-top:16px' }, h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям →')));
+}
+
+function renderTest(body, lesson, root) {
+  const { questions, gated } = buildTest(lesson);
+  body.append(h('div.card.info', `Тест: ${questions.length} вопросов. Чтобы пройти, нужно не меньше ${PASS_PERCENT}% верных` + (gated.length ? ` и каждая новая буква или огласовка — минимум ${PER_GROUP_MIN} из ${PER_GROUP_QUESTIONS}.` : '.') + ' Подсказок во время теста нет.'),
+    h('button.btn', { type: 'button', onclick: start }, 'Начать тест'));
+  function start() {
+    body.innerHTML = '';
+    runSequence(body, questions, { lesson, test: true, title: 'Тест', onDone: (res) => showResult(res) });
+  }
+  function showResult(res) {
+    const okCount = res.filter((r) => r.ok).length;
+    const score = Math.round((okCount / Math.max(res.length, 1)) * 100);
+    const byGroup = {};
+    for (const r of res) { (byGroup[r.group] ||= { ok: 0, n: 0, wrong: new Set() }).n++; if (r.ok) byGroup[r.group].ok++; else byGroup[r.group].wrong.add(r.el.id); }
+    const failedGroups = gated.filter((g) => byGroup[g] && byGroup[g].ok < Math.ceil((PER_GROUP_MIN / PER_GROUP_QUESTIONS) * byGroup[g].n));
+    const passed = score >= PASS_PERCENT && !failedGroups.length;
+    const wrongIds = [...new Set(res.filter((r) => !r.ok).map((r) => r.el.id))];
+
+    if (lesson.kind === 'intro') {
+      if (passed) {
+        const m = course.data.modules.find((x) => x.id === lesson.module);
+        for (const l of m.lessons) setLessonResult(l.id, l.id === lesson.id ? score : 0, true, l.id === lesson.id ? null : 'зачтено по входному тесту');
+      }
+    } else setLessonResult(lesson.id, score, passed);
+
+    body.innerHTML = '';
+    const card = h('div.card.stack', h('h2', passed ? 'Тест пройден' : 'Тест пока не пройден'), h('p', `Результат: ${okCount} из ${res.length} (${score}%).`));
+    const tbl = h('table.tbl', h('tr', h('th', 'Тема'), h('th', 'Верно'), h('th', '')));
+    for (const [g, v] of Object.entries(byGroup)) tbl.append(h('tr', h('td', g), h('td', `${v.ok} из ${v.n}`), h('td', failedGroups.includes(g) ? h('span.badge.bad', 'нужно повторить') : v.ok === v.n ? h('span.badge.ok', 'отлично') : '')));
+    card.append(tbl);
+    if (passed) {
+      const nx = nextLesson(lesson.id);
+      card.append(h('p.feedback.ok', lesson.kind === 'review' ? 'Модуль освоен на слух и по узнаванию. Чтение подтверждает преподаватель по вашим записям.' : 'Следующий урок открыт.'));
+      if (wrongIds.length) card.append(h('p.small.muted', 'Ошибки попадут в повторение.'));
+      card.append(h('div.row', nx ? h('a.btn', { href: `#/lesson/${nx.id}` }, 'Следующий урок →') : h('a.btn', { href: '#/' }, 'На главную'), h('a.btn.secondary', { href: '#/' }, 'К урокам')));
+    } else {
+      card.append(h('p.feedback.bad', 'Повторите темы с ошибками и пройдите тест ещё раз — вопросы будут другими.'));
+      card.append(h('div.row',
+        wrongIds.length ? h('a.btn', { href: `#/review/${wrongIds.join(',')}` }, 'Повторить мои ошибки') : null,
+        h('a.btn.secondary', { href: `#/lesson/${lesson.id}/learn` }, 'Перечитать урок'),
+        h('button.btn.secondary', { type: 'button', onclick: () => viewLesson(root, lesson.id, 'test') }, 'Пройти тест заново')));
+    }
+    body.append(card);
+  }
+}
+
+// ---------- повторение ----------
+export function viewReview(root, idsParam) {
+  root.innerHTML = '';
+  root.append(h('h1', 'Повторение'));
+  const elements = idsParam ? idsParam.split(',').map(el).filter(Boolean) : dueElements(10);
+  if (!elements.length) { root.append(h('div.card', 'Сейчас повторять нечего. Возвращайтесь завтра или продолжайте уроки.'), h('a.btn', { href: '#/' }, 'К урокам')); return; }
+  const specs = buildReview(idsParam ? [...elements, ...elements] : elements);
+  const body = h('div'); root.append(body);
+  const lesson = { id: 'review' };
+  runSequence(body, specs, { lesson, title: idsParam ? 'Работа над ошибками' : 'Повторение', onDone: (res) => {
+    const ok = res.filter((r) => r.ok).length;
+    body.innerHTML = '';
+    body.append(h('div.card.stack', h('h2', 'Повторение завершено'), h('p', `Верно с первого раза: ${ok} из ${res.length}.`), h('a.btn', { href: '#/' }, 'К урокам')));
+  } });
+}
+
+// ---------- история ----------
+export function viewHistory(root) {
+  root.innerHTML = '';
+  root.append(h('h1', 'История обучения'));
+  const passed = course.lessons.filter((l) => state.progress[l.id]?.status === 'passed');
+  root.append(h('div.card', h('h3', 'Пройденные уроки'), passed.length ? h('table.tbl', h('tr', h('th', 'Урок'), h('th', 'Лучший тест'), h('th', 'Дата')),
+    passed.map((l) => { const p = state.progress[l.id]; return h('tr', h('td', l.title), h('td', p.note || p.best + '%'), h('td', p.passedAt ? fmtDate(p.passedAt) : '')); })) : h('p.muted', 'Пока нет.')));
+  const tests = state.history.filter((x) => x.test);
+  const days = {};
+  for (const x of state.history) { const d = new Date(x.t).toLocaleDateString('ru-RU'); (days[d] ||= { n: 0, ok: 0 }).n++; if (x.ok) days[d].ok++; }
+  root.append(h('div.card', h('h3', 'Занятия по дням'), Object.keys(days).length ? h('table.tbl', h('tr', h('th', 'День'), h('th', 'Ответов'), h('th', 'Верно')),
+    Object.entries(days).reverse().slice(0, 30).map(([d, v]) => h('tr', h('td', d), h('td', v.n), h('td', Math.round((v.ok / v.n) * 100) + '%')))) : h('p.muted', 'Пока нет занятий.')));
+  const weak = courseElements().filter((e) => { const m = state.mastery[e.id]; return m && m.w > 0 && !isMastered(m); });
+  root.append(h('div.card', h('h3', 'Трудные элементы'), weak.length ? h('div.row', weak.map((e) => { const m = state.mastery[e.id]; return h('span.badge', { style: 'font-size:15px;background:#fff;border:1px solid var(--line);color:var(--ink)' }, ar(e.ar), ` ${m.c}✓ ${m.w}✗`); })) : h('p.muted', 'Нет.'),
+    weak.length ? h('a.btn.secondary', { href: `#/review/${weak.map((e) => e.id).join(',')}`, style: 'margin-top:10px' }, 'Повторить трудные') : null));
+  root.append(h('p.muted.small', `Всего ответов: ${state.history.length}, из них в тестах: ${tests.length}.`));
+}
+
+// ---------- мои записи ----------
+export async function viewMySubmissions(root) {
+  root.innerHTML = '';
+  root.append(h('h1', 'Мои записи'), h('p.muted', 'Записи, которые вы отправили преподавателю, и его оценки.'));
+  const { data, error } = await sb.from('submissions').select('*').eq('student_id', session.user.id).order('created_at', { ascending: false });
+  if (error) return root.append(h('p.feedback.bad', error.message));
+  if (!data.length) return root.append(h('div.card', 'Вы ещё не отправляли записей. Это можно сделать в упражнении «Прочитать» или в уроке повторения.'));
+  if (!(await myGroupCount())) root.append(h('div.notice', 'Вы не состоите ни в одной группе — преподаватель не увидит записи. Вступите в группу по коду в настройках.'));
+  const verdict = { correct: ['верно', 'ok'], minor: ['мелкая неточность', 'warn'], error: ['ошибка', 'bad'] };
+  for (const s of data) {
+    const e = el(s.element_id);
+    const v = verdict[s.verdict];
+    root.append(h('div.card.spread', h('div', h('span', { style: 'font-size:30px' }, ar(e?.ar || s.element_id)), h('span.muted.small', ' ' + fmtDate(s.created_at))),
+      h('div', s.status === 'pending' ? h('span.badge.grey', 'ждёт проверки') : h('span.badge.' + v[1], v[0]), s.error_type ? h('div.small', 'Тип: ' + s.error_type) : null, s.comment ? h('div.small', 'Комментарий: ' + s.comment) : null)));
+  }
+}
+
+async function myGroupCount() {
+  const { count } = await sb.from('group_members').select('*', { count: 'exact', head: true }).eq('student_id', session.user.id);
+  return count || 0;
+}
+
+// ---------- настройки ----------
+export async function viewSettings(root) {
+  root.innerHTML = '';
+  root.append(h('h1', 'Настройки'));
+  const nameIn = h('input', { value: session.profile?.full_name || '' });
+  root.append(h('div.card', h('label', 'Имя'), h('div.field-inline', nameIn, h('button.btn', { type: 'button', onclick: async () => {
+    const { error } = await sb.from('profiles').update({ full_name: nameIn.value.trim() }).eq('id', session.user.id);
+    if (error) return toast(error.message);
+    await loadSession(); toast('Сохранено');
+  } }, 'Сохранить')), h('p.muted.small', 'Почта: ' + esc(session.user.email))));
+
+  const tr = h('input', { type: 'checkbox', style: 'width:auto', checked: settings.translit, onchange: (e) => (settings.translit = e.target.checked) });
+  root.append(h('div.card', h('h3', 'Обучение'), h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, tr, 'Показывать русскую транслитерацию под слогами'),
+    h('p.muted.small', 'По умолчанию выключено, чтобы ученик читал по арабским буквам, а не по русским.')));
+
+  const code = h('input', { placeholder: 'Код группы, например A1B2C3' });
+  const groups = h('div');
+  root.append(h('div.card', h('h3', 'Моя группа'), groups, h('label', 'Вступить в группу по коду от преподавателя'), h('div.field-inline', code, h('button.btn', { type: 'button', onclick: async () => {
+    const { error } = await sb.rpc('join_group', { code: code.value });
+    if (error) return toast(error.message);
+    toast('Вы вступили в группу'); viewSettings(root);
+  } }, 'Вступить'))));
+  const { data } = await sb.from('group_members').select('group_id, groups(name)').eq('student_id', session.user.id);
+  groups.append(data?.length ? h('p', 'Вы в группах: ' + data.map((g) => g.groups?.name).join(', ')) : h('p.muted', 'Вы пока не в группе.'));
+
+  root.append(h('div.card', h('button.btn.danger', { type: 'button', onclick: async () => { await sb.auth.signOut(); location.hash = '#/login'; location.reload(); } }, 'Выйти из аккаунта')));
+  root.append(h('div.card.small.muted', 'Синхронизация: ', h('button.btn.sm.secondary', { type: 'button', onclick: async () => { await syncFromServer(); toast('Прогресс синхронизирован'); } }, 'Синхронизировать сейчас')));
+}

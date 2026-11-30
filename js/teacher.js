@@ -1,0 +1,240 @@
+import { h, ar, toast, fmtDate, progressBar } from './ui.js';
+import { sb, session, isAdmin } from './db.js';
+import { course, el, courseElements, lessonElements } from './content.js';
+import { audio, loadAudioIndex, publicUrl, play } from './audio.js';
+import { ERROR_TYPES, AUDIO_BUCKET, SUBMISSIONS_BUCKET } from './config.js';
+
+const MASTERED = (m) => m.correct_count >= 3 && m.streak >= 2;
+
+function tabs(active) {
+  const list = [['groups', 'Группы и ученики'], ['reviews', 'Проверка записей'], ['audio', 'Записи чтеца']];
+  if (isAdmin()) list.push(['roles', 'Роли']);
+  return h('div.tabs', list.map(([id, label]) => h('a', { href: `#/teacher/${id}`, class: id === active ? 'active' : '' }, label)));
+}
+
+export async function viewTeacher(root, tab = 'groups', arg) {
+  root.innerHTML = '';
+  root.append(h('h1', 'Кабинет преподавателя'), tabs(tab));
+  const body = h('div'); root.append(body);
+  if (tab === 'groups') return arg ? groupView(body, arg) : groupsView(body);
+  if (tab === 'student') return studentView(body, arg);
+  if (tab === 'reviews') return reviewsView(body);
+  if (tab === 'audio') return audioView(body);
+  if (tab === 'roles' && isAdmin()) return rolesView(body);
+}
+
+// ---------- группы ----------
+async function groupsView(body) {
+  const name = h('input', { placeholder: 'Название группы, например «Взрослые, вторник»' });
+  body.append(h('div.card', h('h3', 'Новая группа'), h('div.field-inline', name, h('button.btn', { type: 'button', onclick: async () => {
+    if (!name.value.trim()) return;
+    const { error } = await sb.from('groups').insert({ name: name.value.trim(), teacher_id: session.user.id });
+    if (error) return toast(error.message);
+    viewTeacher(document.querySelector('#app'), 'groups');
+  } }, 'Создать')), h('p.muted.small', 'После создания дайте ученикам код группы: они вводят его в «Настройках».')));
+  const { data, error } = await sb.from('groups').select('id,name,join_code,teacher_id,group_members(count)').order('created_at');
+  if (error) return body.append(h('p.feedback.bad', error.message));
+  if (!data.length) return body.append(h('p.muted', 'Групп пока нет.'));
+  body.append(h('div.card', h('table.tbl', h('tr', h('th', 'Группа'), h('th', 'Код'), h('th', 'Учеников'), h('th', '')),
+    data.map((g) => h('tr', h('td', g.name, g.teacher_id !== session.user.id ? h('span.muted.small', ' (чужая)') : ''), h('td', h('b', g.join_code)), h('td', g.group_members?.[0]?.count ?? 0),
+      h('td', h('a.btn.sm.secondary', { href: `#/teacher/groups/${g.id}` }, 'Открыть')))))));
+}
+
+async function groupView(body, groupId) {
+  const { data: g } = await sb.from('groups').select('*').eq('id', groupId).single();
+  if (!g) return body.append(h('p', 'Группа не найдена.'));
+  body.append(h('div.spread', h('h2', g.name), h('span', 'Код для учеников: ', h('b', { style: 'font-size:20px' }, g.join_code))));
+  const { data: members } = await sb.from('group_members').select('student_id, joined_at, profiles(full_name)').eq('group_id', groupId);
+  if (!members?.length) return body.append(h('div.card', 'В группе пока нет учеников.'));
+  const ids = members.map((m) => m.student_id);
+  const [prog, mast, subs, last] = await Promise.all([
+    sb.from('lesson_progress').select('user_id,lesson_id,status,best_score').in('user_id', ids),
+    sb.from('mastery').select('user_id,correct_count,streak').in('user_id', ids),
+    sb.from('submissions').select('student_id,status').in('student_id', ids).eq('status', 'pending'),
+    sb.from('attempts').select('user_id,created_at').in('user_id', ids).order('created_at', { ascending: false }).limit(1000),
+  ]);
+  const total = courseElements().length;
+  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'На проверке'), h('th', 'Последнее занятие'), h('th', '')));
+  for (const m of members) {
+    const id = m.student_id;
+    const passed = (prog.data || []).filter((p) => p.user_id === id && p.status === 'passed').length;
+    const mastered = (mast.data || []).filter((x) => x.user_id === id && MASTERED(x)).length;
+    const pct = Math.round((mastered / total) * 100);
+    const pending = (subs.data || []).filter((s) => s.student_id === id).length;
+    const lastAt = (last.data || []).find((a) => a.user_id === id)?.created_at;
+    tbl.append(h('tr', h('td', m.profiles?.full_name || 'без имени'), h('td', `${passed} из ${course.lessons.length}`), h('td', { style: 'min-width:110px' }, progressBar(pct), h('span.small', pct + '%')),
+      h('td', pending ? h('span.badge.warn', pending) : '—'), h('td.small', lastAt ? fmtDate(lastAt) : '—'),
+      h('td', h('a.btn.sm.secondary', { href: `#/teacher/student/${id}` }, 'Подробно'),
+        g.teacher_id === session.user.id ? h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
+          if (!confirm('Убрать ученика из группы? Его прогресс сохранится.')) return;
+          await sb.from('group_members').delete().eq('group_id', groupId).eq('student_id', id);
+          viewTeacher(document.querySelector('#app'), 'groups', groupId);
+        } }, 'Убрать') : null)));
+  }
+  body.append(h('div.card', { style: 'overflow-x:auto' }, tbl));
+}
+
+async function studentView(body, id) {
+  const [{ data: p }, prog, mast, att, subs] = await Promise.all([
+    sb.from('profiles').select('*').eq('id', id).single(),
+    sb.from('lesson_progress').select('*').eq('user_id', id),
+    sb.from('mastery').select('*').eq('user_id', id),
+    sb.from('attempts').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(60),
+    sb.from('submissions').select('*').eq('student_id', id).order('created_at', { ascending: false }),
+  ]);
+  if (!p) return body.append(h('p', 'Нет доступа к этому ученику.'));
+  body.append(h('h2', p.full_name || 'Ученик'));
+  const pmap = Object.fromEntries((prog.data || []).map((r) => [r.lesson_id, r]));
+  body.append(h('div.card', h('h3', 'Уроки'), h('table.tbl', h('tr', h('th', 'Урок'), h('th', 'Статус'), h('th', 'Лучший тест')),
+    course.lessons.map((l) => { const r = pmap[l.id]; return h('tr', h('td', l.title), h('td', r ? (r.status === 'passed' ? h('span.badge.ok', 'пройден') : h('span.badge', 'начат')) : h('span.badge.grey', '—')), h('td', r?.best_score ? r.best_score + '%' : '')); }))));
+  const mmap = Object.fromEntries((mast.data || []).map((r) => [r.element_id, r]));
+  const vmap = {};
+  for (const s of subs.data || []) if (s.verdict && !vmap[s.element_id]) vmap[s.element_id] = s.verdict;
+  const vl = { correct: ['читает верно', 'ok'], minor: ['неточность', 'warn'], error: ['ошибка', 'bad'] };
+  for (const l of course.lessons.filter((x) => x.kind !== 'intro')) {
+    const els = lessonElements(l);
+    if (!els.length) continue;
+    body.append(h('div.card', h('h3', l.title), h('table.tbl', h('tr', h('th', 'Элемент'), h('th', 'Узнаёт'), h('th', 'Читает (оценка преподавателя)')),
+      els.map((e) => { const m = mmap[e.id]; const v = vl[vmap[e.id]];
+        return h('tr', h('td.ar', { lang: 'ar' }, e.ar), h('td', m ? [MASTERED(m) ? h('span.badge.ok', 'освоено') : h('span.badge', 'в работе'), h('span.small.muted', ` ${m.correct_count}✓ ${m.wrong_count}✗`)] : h('span.muted', '—')),
+          h('td', v ? h('span.badge.' + v[1], v[0]) : h('span.muted', e.kind === 'letter' ? '' : 'нет оценки'))); }))));
+  }
+  body.append(h('div.card', h('h3', 'Последние ответы'), (att.data || []).length ? h('table.tbl', h('tr', h('th', 'Когда'), h('th', 'Урок'), h('th', 'Задание'), h('th', 'Элемент'), h('th', '')),
+    att.data.map((a) => h('tr', h('td.small', fmtDate(a.created_at)), h('td.small', course.lessonById.get(a.lesson_id)?.title || a.lesson_id), h('td.small', (a.is_test ? 'тест · ' : '') + a.exercise_type),
+      h('td', a.element_id ? ar(el(a.element_id)?.ar || a.element_id) : ''), h('td', a.correct ? '✓' : '✗')))) : h('p.muted', 'Нет.')));
+}
+
+// ---------- проверка записей ----------
+async function reviewsView(body) {
+  const onlyPending = h('input', { type: 'checkbox', checked: true, style: 'width:auto' });
+  const list = h('div');
+  body.append(h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, onlyPending, 'Только непроверенные'), list);
+  const load = async () => {
+    list.innerHTML = '<p class="muted">Загрузка…</p>';
+    let q = sb.from('submissions').select('*, profiles!submissions_student_id_fkey(full_name)').order('created_at', { ascending: true }).limit(100);
+    if (onlyPending.checked) q = q.eq('status', 'pending');
+    const { data, error } = await q;
+    list.innerHTML = '';
+    if (error) return list.append(h('p.feedback.bad', error.message));
+    if (!data.length) return list.append(h('div.card', 'Записей для проверки нет.'));
+    for (const s of data) list.append(await reviewCard(s));
+  };
+  onlyPending.onchange = load;
+  load();
+}
+
+async function reviewCard(s) {
+  const e = el(s.element_id);
+  const { data: signed } = await sb.storage.from(SUBMISSIONS_BUCKET).createSignedUrl(s.audio_path, 3600);
+  const player = h('audio', { controls: true, src: signed?.signedUrl || '', preload: 'none', style: 'width:100%;max-width:340px' });
+  let verdict = s.verdict;
+  const vbtns = h('div.row');
+  const opts = [['correct', 'Верно'], ['minor', 'Мелкая неточность'], ['error', 'Ошибка']];
+  const paint = () => [...vbtns.children].forEach((b, i) => (b.className = 'btn sm ' + (opts[i][0] === verdict ? '' : 'secondary')));
+  opts.forEach(([v, label]) => vbtns.append(h('button', { type: 'button', onclick: () => { verdict = v; paint(); } }, label)));
+  paint();
+  const type = h('select', h('option', { value: '' }, 'тип ошибки (если есть)'), ERROR_TYPES.map((t) => h('option', { value: t, selected: s.error_type === t }, t)));
+  const comment = h('textarea', { rows: 2, placeholder: 'Комментарий ученику' }, s.comment || '');
+  const save = h('button.btn', { type: 'button' }, 'Сохранить оценку');
+  const card = h('div.card.stack',
+    h('div.spread', h('div', h('b', s.profiles?.full_name || 'Ученик'), h('span.muted.small', ' · ' + fmtDate(s.created_at) + ' · ' + (course.lessonById.get(s.lesson_id)?.title || s.lesson_id))),
+      s.status === 'reviewed' ? h('span.badge.ok', 'проверено') : h('span.badge.warn', 'ждёт')),
+    h('div.row', h('span', { style: 'font-size:46px' }, ar(e?.ar || s.element_id)), audio.index[s.element_id] ? h('button.btn.sm.secondary', { type: 'button', onclick: () => play(s.element_id, { times: 1 }) }, '▶ Эталон') : h('span.muted.small', 'эталона нет')),
+    h('div', h('span.muted.small', 'Запись ученика:'), player), vbtns, type, comment, save);
+  save.onclick = async () => {
+    if (!verdict) return toast('Выберите оценку');
+    const { error } = await sb.from('submissions').update({ status: 'reviewed', verdict, error_type: type.value || null, comment: comment.value.trim() || null, reviewer_id: session.user.id, reviewed_at: new Date().toISOString() }).eq('id', s.id);
+    if (error) return toast(error.message);
+    toast('Оценка сохранена'); card.style.opacity = '.5';
+  };
+  return card;
+}
+
+// ---------- эталонные записи ----------
+async function audioView(body) {
+  await loadAudioIndex();
+  body.append(h('div.card.info', 'Загрузите запись квалифицированного чтеца для каждого элемента (mp3, m4a, wav, ogg). Ученики слышат запись только после того, как её примет второй проверяющий. Отдельная медленная запись нужна для трудных букв.'));
+  const reciter = h('input', { placeholder: 'Имя чтеца (сохраняется с записью)', value: localStorage.getItem('ms:reciter') || '' });
+  reciter.onchange = () => localStorage.setItem('ms:reciter', reciter.value);
+  body.append(h('div.card', h('label', 'Чтец'), reciter));
+  const sections = [
+    ['Вступление: названия букв алфавита', course.data.alphabet.map((a) => el(a.id))],
+    ...course.lessons.filter((l) => l.kind !== 'intro').map((l) => [l.title, lessonElements(l)]),
+  ];
+  const seen = new Set();
+  let total = 0, approved = 0;
+  for (const [title, els] of sections) {
+    const rows = els.filter((e) => { if (seen.has(e.id) || (title.startsWith('Вступление') && e.kind === 'letter')) return false; seen.add(e.id); return true; });
+    if (!rows.length) continue;
+    const tbl = h('table.tbl', h('tr', h('th', ''), h('th', 'Элемент'), h('th', 'Запись'), h('th', 'Медленная'), h('th', 'Статус')));
+    for (const e of rows) { total++; if (audio.index[e.id]?.approved) approved++; tbl.append(audioRow(e, reciter)); }
+    body.append(h('div.card', { style: 'overflow-x:auto' }, h('h3', title), tbl));
+  }
+  body.insertBefore(h('div.card', h('b', `Принято записей: ${approved} из ${total}`), progressBar(Math.round((approved / total) * 100))), body.children[1]);
+}
+
+function audioRow(e, reciterInput) {
+  const tr = h('tr');
+  const render = () => {
+    const r = audio.index[e.id];
+    tr.innerHTML = '';
+    const file = (slow) => {
+      const input = h('input', { type: 'file', accept: 'audio/*', style: 'display:none' });
+      input.onchange = () => input.files[0] && upload(e, input.files[0], slow, reciterInput.value).then(render);
+      const has = slow ? r?.slow_path : r?.path;
+      return h('div.row', has ? h('button.btn.sm.secondary', { type: 'button', onclick: () => new Audio(publicUrl(has)).play() }, '▶') : null,
+        h('button.btn.sm' + (has ? '.ghost' : '.secondary'), { type: 'button', disabled: slow && !r, onclick: () => input.click() }, has ? 'заменить' : 'загрузить'), input);
+    };
+    let status;
+    if (!r) status = h('span.badge.grey', 'нет записи');
+    else if (r.approved) status = h('span.badge.ok', 'принята');
+    else {
+      const mine = r.uploaded_by === session.user.id;
+      status = h('div', h('span.badge.warn', 'ждёт приёмки'), ' ',
+        h('button.btn.sm', { type: 'button', onclick: async () => {
+          if (mine && !isAdmin()) return toast('Запись должен принять другой проверяющий.');
+          if (mine && !confirm('Вы сами загрузили эту запись. Принять без второго проверяющего?')) return;
+          const { error } = await sb.from('reference_audio').update({ approved: true, approved_by: session.user.id, updated_at: new Date().toISOString() }).eq('element_id', e.id);
+          if (error) return toast(error.message);
+          r.approved = true; render();
+        } }, 'Принять'));
+    }
+    tr.append(h('td.ar', { lang: 'ar' }, e.ar), h('td.small', e.label, e.quran ? h('div.muted', `${e.quran.number}:${e.quran.ayah}`) : null, h('div.muted', { style: 'font-size:11px' }, e.id)), h('td', file(false)), h('td', file(true)), h('td', status));
+  };
+  render();
+  return tr;
+}
+
+async function upload(e, file, slow, reciter) {
+  const ext = (file.name.split('.').pop() || 'mp3').toLowerCase();
+  const path = `${e.id}/${slow ? 'slow' : 'main'}-${Date.now()}.${ext}`;
+  toast('Загрузка…');
+  const up = await sb.storage.from(AUDIO_BUCKET).upload(path, file, { contentType: file.type || 'audio/mpeg', upsert: false });
+  if (up.error) return toast('Ошибка: ' + up.error.message);
+  const prev = audio.index[e.id];
+  const row = { element_id: e.id, path: slow ? prev.path : path, slow_path: slow ? path : prev?.slow_path || null, reciter: reciter || prev?.reciter || null,
+    approved: false, approved_by: null, uploaded_by: session.user.id, updated_at: new Date().toISOString() };
+  const { error } = await sb.from('reference_audio').upsert(row);
+  if (error) return toast('Ошибка: ' + error.message);
+  audio.index[e.id] = row;
+  toast('Загружено. Запись ждёт приёмки.');
+}
+
+// ---------- роли ----------
+async function rolesView(body) {
+  const mail = h('input', { type: 'email', placeholder: 'почта пользователя' });
+  const out = h('div');
+  body.append(h('div.card', h('h3', 'Назначить преподавателя'), h('p.muted.small', 'Пользователь сначала регистрируется сам, затем вы находите его по почте и меняете роль.'),
+    h('div.field-inline', mail, h('button.btn', { type: 'button', onclick: async () => {
+      out.innerHTML = '';
+      const { data, error } = await sb.rpc('find_user_by_email', { mail: mail.value });
+      if (error) return toast(error.message);
+      if (!data?.length) return out.append(h('p.muted', 'Не найден.'));
+      const u = data[0];
+      const sel = h('select', ['student', 'teacher', 'admin'].map((r) => h('option', { value: r, selected: r === u.role }, { student: 'ученик', teacher: 'преподаватель', admin: 'администратор' }[r])));
+      out.append(h('div.row', { style: 'margin-top:10px' }, h('b', u.full_name || mail.value), sel, h('button.btn.sm', { type: 'button', onclick: async () => {
+        const { error: e2 } = await sb.rpc('set_role', { target: u.id, new_role: sel.value });
+        toast(e2 ? e2.message : 'Роль изменена');
+      } }, 'Сохранить')));
+    } }, 'Найти')), out));
+}

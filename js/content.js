@@ -1,0 +1,62 @@
+// Учебный материал хранится данными в content/course.json.
+// Новый модуль добавляется в этот файл без изменения кода.
+export const course = { data: null, lessons: [], elements: new Map(), lessonById: new Map() };
+
+export async function loadCourse() {
+  const res = await fetch('content/course.json', { cache: 'no-cache' }).catch(() => null);
+  const data = res && res.ok ? await res.json() : JSON.parse(localStorage.getItem('ms:course') || 'null');
+  if (!data) throw new Error('Не удалось загрузить учебный материал');
+  localStorage.setItem('ms:course', JSON.stringify(data));
+  course.data = data;
+  course.lessons = [];
+  course.elements.clear();
+  course.lessonById.clear();
+  for (const a of data.alphabet) course.elements.set(a.id, { ...a, kind: 'name', lesson: null });
+  for (const m of data.modules) {
+    for (const l of m.lessons) {
+      l.module = m.id;
+      course.lessons.push(l);
+      course.lessonById.set(l.id, l);
+      for (const letter of l.letters || []) {
+        const el = course.elements.get(letter.audio);
+        course.elements.set(letter.audio, { ...el, id: letter.audio, ar: letter.ar, label: letter.label, kind: 'letter', group: letter.label, lesson: l.id });
+      }
+      for (const it of l.items || []) course.elements.set(it.id, { ...it, kind: it.id.startsWith('w-') ? 'word' : 'syllable', lesson: l.id });
+    }
+  }
+  return course;
+}
+
+export const el = (id) => course.elements.get(id);
+
+// Элементы, введённые в уроке (буквы + слоги/слова)
+export function lessonElements(lesson) {
+  const ids = [...(lesson.letters || []).map((x) => x.audio), ...(lesson.items || []).map((x) => x.id)];
+  return ids.map(el);
+}
+
+// Всё, что ученик уже видел к концу урока (для вариантов ответа и повторения)
+export function knownUpTo(lessonId) {
+  const out = [];
+  for (const l of course.lessons) {
+    out.push(...lessonElements(l));
+    if (l.id === lessonId) break;
+  }
+  return out;
+}
+
+// Все учебные элементы курса (для процента освоения)
+export const courseElements = () => course.lessons.flatMap(lessonElements);
+
+export function moduleOf(lessonId) {
+  return course.data.modules.find((m) => m.lessons.some((l) => l.id === lessonId));
+}
+
+export function nextLesson(lessonId) {
+  const i = course.lessons.findIndex((l) => l.id === lessonId);
+  return course.lessons[i + 1] || null;
+}
+
+export function quranRef(e) {
+  return e?.quran ? `сура «${e.quran.sura}», ${e.quran.number}:${e.quran.ayah}` : '';
+}
