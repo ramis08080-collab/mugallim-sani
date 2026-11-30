@@ -21,7 +21,7 @@ export async function loadCourse() {
         const el = course.elements.get(letter.audio);
         course.elements.set(letter.audio, { ...el, id: letter.audio, ar: letter.ar, label: letter.label, kind: 'letter', group: letter.label, lesson: l.id });
       }
-      for (const it of l.items || []) course.elements.set(it.id, { ...it, kind: it.id.startsWith('w-') ? 'word' : 'syllable', lesson: l.id });
+      for (const it of l.items || []) course.elements.set(it.id, { ...it, kind: it.kind || 'syllable', lesson: l.id });
     }
   }
   return course;
@@ -47,6 +47,11 @@ export function knownUpTo(lessonId) {
 
 // Все учебные элементы курса (для процента освоения)
 export const courseElements = () => course.lessons.flatMap(lessonElements);
+
+export function moduleElements(moduleId) {
+  const m = course.data.modules.find((x) => x.id === moduleId);
+  return m ? m.lessons.flatMap(lessonElements) : [];
+}
 
 export function moduleOf(lessonId) {
   return course.data.modules.find((m) => m.lessons.some((l) => l.id === lessonId));

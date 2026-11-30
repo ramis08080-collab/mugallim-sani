@@ -2,7 +2,7 @@ import { h, ar, esc, toast, progressBar, fmtDate } from './ui.js';
 import { sb, session, loadSession } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements } from './content.js';
 import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, startLesson, isMastered, syncFromServer } from './store.js';
-import { play, playSequence, stop, settings, hasAudio } from './audio.js';
+import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
 import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
 import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS } from './config.js';
 
@@ -93,7 +93,7 @@ export async function viewHome(root) {
   }
 
   for (const m of course.data.modules) {
-    const card = h('div.card', h('div.spread', h('h2', { style: 'margin:0' }, m.title), m.status === 'draft' ? h('span.badge.warn', 'черновик, сверяется с книгой') : null));
+    const card = h('div.card', h('div.spread', h('h2', { style: 'margin:0' }, m.title), m.source ? h('span.badge.grey', m.source) : null));
     const ul = h('ul.lesson-list');
     for (const l of m.lessons) {
       const st = lessonStatus(l);
@@ -106,7 +106,9 @@ export async function viewHome(root) {
     card.append(ul);
     root.append(card);
   }
-  root.append(h('p.muted.small', course.data.note));
+  if (course.data.planned?.length) root.append(h('div.card', h('h2', { style: 'margin:0 0 8px' }, 'Готовятся'),
+    h('ul.lesson-list', course.data.planned.map((t) => h('li.locked', h('span', t), h('span.badge.grey', 'скоро'))))));
+  root.append(h('p.muted.small', course.data.note), course.data.book ? h('p.muted.small', 'Книга: ' + course.data.book) : null);
 
   // подтверждённое чтение
   const { data } = await sb.from('submissions').select('element_id,verdict').eq('student_id', session.user.id).eq('verdict', 'correct').then((r) => r, () => ({ data: null }));
@@ -128,7 +130,7 @@ export function viewLesson(root, lessonId, tab = 'learn') {
   }
   startLesson(lesson.id);
   const practiced = localStorage.getItem(`ms:${session.user.id}:practiced:${lesson.id}`) === '1' || state.progress[lesson.id]?.status === 'passed';
-  root.append(h('div.spread', h('h1', lesson.title), h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0])));
+  root.append(h('div.spread', h('h1', lesson.title), h('div.row', lesson.page ? h('span.badge.grey', 'книга, ' + lesson.page) : null, h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
   const tabs = h('div.tabs');
   const tabList = lesson.kind === 'intro' ? [['learn', '1. Вступление'], ['test', 'Входной тест']] : [['learn', '1. Изучение'], ['practice', '2. Упражнения'], ['test', '3. Тест']];
   for (const [id, label] of tabList) tabs.append(h('a', { href: `#/lesson/${lesson.id}/${id}`, class: tab === id ? 'active' : '' }, label));
@@ -166,12 +168,12 @@ function playerBar(ids) {
     if (id) document.querySelector(`.tile[data-id="${id}"]`)?.classList.add('playing');
   }) }, '▶ Весь урок подряд');
   return h('div.card.playerbar', all, h('button.btn.sm.secondary', { type: 'button', onclick: stop }, '■ Стоп'), speed, rep,
-    available.length < ids.length ? h('span.muted', `записей чтеца: ${available.length} из ${ids.length}`) : null);
+    ids.filter((i) => !hasAudio(i) || isSynth(i)).length ? h('span.muted', `записей чтеца: ${ids.filter((i) => hasAudio(i) && !isSynth(i)).length} из ${ids.length}` + (ids.some(isSynth) ? ' · остальное — черновой синтез, не эталон' : '')) : null);
 }
 
 function tile(e, showLabel) {
   const t = h('div.tile', { 'data-id': e.id, class: hasAudio(e.id) ? '' : 'noaudio', role: 'button', tabindex: 0, title: 'Нажмите, чтобы услышать' },
-    ar(e.ar), h('span.lbl', showLabel ? e.label : (hasAudio(e.id) ? '▶' : '')));
+    ar(e.ar), h('span.lbl', showLabel ? e.label : (hasAudio(e.id) ? '▶' : '')), isSynth(e.id) ? h('span.badge.warn', { style: 'font-size:10px', title: 'Черновая синтезированная озвучка, не эталон чтеца' }, 'синтез') : null);
   const go = async () => { if (!hasAudio(e.id)) return toast('Запись чтеца ещё не загружена'); t.classList.add('playing'); await play(e.id); t.classList.remove('playing'); };
   t.onclick = go; t.onkeydown = (k) => (k.key === 'Enter' || k.key === ' ') && go();
   return t;
@@ -198,10 +200,17 @@ function renderLearn(body, lesson) {
   if (lesson.marks) body.append(h('div.card', h('h3', 'Огласовки'), h('div.grid', lesson.marks.map((m) => h('div.tile', { style: 'cursor:default' }, ar(m.ar), h('span.lbl', m.label))))));
   const items = (lesson.items || []).map((i) => el(i.id));
   if (lesson.kind === 'review') {
-    const all = course.lessons.filter((l) => l.module === lesson.module).flatMap(lessonElements).filter((e) => e.kind !== 'letter');
-    body.append(h('h2', 'Всё пройденное в модуле'), h('div.grid', all.map((e) => tile(e, settings.translit))));
+    if (lesson.contrast?.length) {
+      body.append(h('h2', 'Обратите внимание: похожие звуки'), h('p.muted.small', 'Послушайте пары подряд и уловите разницу.'));
+      for (const [a, b] of lesson.contrast) body.append(h('div.card.row', { style: 'justify-content:center;gap:24px' }, tile(el(a), true), h('span.muted', '—'), tile(el(b), true)));
+    }
+    const all = course.lessons.filter((l) => l.module === lesson.module && l.kind === 'lesson').flatMap(lessonElements).filter((e) => e.kind === 'word');
+    body.append(h('h2', 'Слова модуля'), h('div.grid', all.map((e) => tile(e, settings.translit))));
+  } else if (items.length) {
+    const syl = items.filter((e) => e.kind !== 'word'), words = items.filter((e) => e.kind === 'word');
+    if (syl.length) body.append(h('h2', 'Слоги'), h('p.muted.small', 'Нажмите на элемент, чтобы услышать чтеца. Повторите вслух после него.'), h('div.grid', syl.map((e) => tile(e, settings.translit))));
+    if (words.length) body.append(h('h2', 'Слова для чтения'), h('div.grid', words.map((e) => tile(e, settings.translit))));
   }
-  if (items.length) body.append(h('h2', lesson.kind === 'review' ? 'Новое слово для чтения' : 'Слоги и сочетания'), h('p.muted.small', 'Нажмите на элемент, чтобы услышать чтеца. Повторите вслух после него.'), h('div.grid', items.map((e) => tile(e, settings.translit))));
   const qs = items.filter((e) => e.quran);
   if (qs.length) body.append(h('p.small.muted', 'Слова из Корана: ', qs.map((e, i) => [i ? '; ' : '', ar(e.ar), ' — ', quranRef(e)])));
   if (lesson.readToTeacher) {

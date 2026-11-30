@@ -2,7 +2,7 @@
 import { sb } from './db.js';
 import { SUPABASE_URL, AUDIO_BUCKET } from './config.js';
 
-export const audio = { index: {}, el: new Audio(), stopFlag: false };
+export const audio = { index: {}, synth: {}, el: new Audio(), stopFlag: false };
 audio.el.preload = 'auto';
 
 export const settings = {
@@ -23,17 +23,29 @@ export async function loadAudioIndex() {
       localStorage.setItem('ms:audio', JSON.stringify(audio.index));
     }
   } catch (_) { /* офлайн */ }
+  audio.synth = JSON.parse(localStorage.getItem('ms:synth') || '{}');
+  try {
+    const { data, error } = await sb.from('synth_audio').select('element_id,path,enabled');
+    if (!error && data) {
+      audio.synth = Object.fromEntries(data.map((r) => [r.element_id, r]));
+      localStorage.setItem('ms:synth', JSON.stringify(audio.synth));
+    }
+  } catch (_) { /* офлайн */ }
 }
 
 export const publicUrl = (path) => `${SUPABASE_URL}/storage/v1/object/public/${AUDIO_BUCKET}/${path.split('/').map(encodeURIComponent).join('/')}`;
 
 // Для учеников есть только принятые записи (так отдаёт база). Преподаватель видит и непринятые.
-export const hasAudio = (id) => !!audio.index[id];
+// Черновой синтез (Azure) звучит, только пока нет записи чтеца, и только если преподаватель его не отключил.
+const synthOk = (id) => !!audio.synth[id]?.enabled;
+export const hasRecording = (id) => !!audio.index[id];
+export const isSynth = (id) => !hasRecording(id) && synthOk(id);
+export const hasAudio = (id) => hasRecording(id) || synthOk(id);
 export const isApproved = (id) => !!audio.index[id]?.approved;
 
 function urlFor(id, slow) {
   const r = audio.index[id];
-  if (!r) return null;
+  if (!r) return synthOk(id) ? publicUrl(audio.synth[id].path) : null;
   return publicUrl(slow && r.slow_path ? r.slow_path : r.path);
 }
 
@@ -57,7 +69,7 @@ export async function play(id, { slow = false, times } = {}) {
   stop(); audio.stopFlag = false;
   const r = audio.index[id];
   // если есть отдельная медленная запись — играем её с обычной скоростью
-  const rate = slow && r.slow_path ? 1 : settings.speed;
+  const rate = slow && r?.slow_path ? 1 : (slow ? 0.75 : settings.speed);
   const rep = times ?? (settings.repeat === 'loop' ? Infinity : Number(settings.repeat));
   for (let i = 0; i < rep && !audio.stopFlag; i++) {
     await playOnce(src, rate);

@@ -1,21 +1,36 @@
 // Генерация и показ упражнений. Сложность растёт: 2 варианта → 4 варианта → соединение → две записи → чтение.
 import { h, ar, shuffle, toast } from './ui.js';
-import { hasAudio, play, stop, settings, startRecording, playBlob } from './audio.js';
-import { lessonElements, knownUpTo, quranRef, course } from './content.js';
+import { hasAudio, isSynth, play, stop, settings, startRecording, playBlob } from './audio.js';
+import { lessonElements, knownUpTo, quranRef, course, el } from './content.js';
 import { recordAnswer } from './store.js';
 import { PER_GROUP_QUESTIONS } from './config.js';
 import { sendSubmission } from './submit.js';
 
-const CONFUSABLE = { 'ра': ['зай'], 'зай': ['ра'], 'та': ['ба', 'са', 'нун'] };
+// Похожие звуки и написания (по разделам «Обратите внимание» в книге)
+const CONFUSABLE = {
+  'ра': ['зэй'], 'зэй': ['ра', 'зэль', 'за'], 'тэ': ['та', 'бэ', 'сэ', 'нун'], 'та': ['тэ', 'за'], 'бэ': ['тэ', 'нун', 'йэ'],
+  'нун': ['бэ', 'тэ'], 'йэ': ['бэ'], 'син': ['сад', 'сэ', 'шин'], 'сад': ['син', 'дад'], 'сэ': ['син', 'тэ'], 'шин': ['син'],
+  'ха': ['хэ', 'hэ', 'джим'], 'хэ': ['ха', 'джим'], 'hэ': ['ха', 'хэмзэ'], 'джим': ['ха', 'хэ'], 'эйн': ['гайн', 'хэмзэ'],
+  'гайн': ['эйн'], 'хэмзэ': ['эйн', 'hэ'], 'дэль': ['дад', 'зэль'], 'дад': ['дэль', 'сад'], 'зэль': ['зэй', 'за', 'дэль'],
+  'за': ['зэль', 'та'], 'кэф': ['каф'], 'каф': ['кэф', 'фэ'], 'фэ': ['каф'], 'лэм': ['кэф'], 'мим': ['бэ'], 'уау': ['фэ'],
+};
+const UNGATED = new Set(['слова', 'сравнение', 'сочетания']);
 
-function pickDistractors(target, pool, n) {
-  const others = pool.filter((e) => e.id !== target.id && e.ar !== target.ar);
+function pickDistractors(target, pool, n, byLabel = false) {
+  const labels = new Set([target.label]);
+  let others = pool.filter((e) => e.id !== target.id && e.ar !== target.ar);
+  // когда записи нет и вопрос задаётся по чтению, варианты с той же транслитерацией недопустимы
+  if (byLabel) others = others.filter((e) => !labels.has(e.label));
   const sameKind = others.filter((e) => e.kind === target.kind);
   const tier1 = sameKind.filter((e) => e.group === target.group || (CONFUSABLE[target.group] || []).includes(e.group));
   const tier2 = sameKind.filter((e) => !tier1.includes(e));
   const tier3 = others.filter((e) => !sameKind.includes(e) && e.kind !== 'name');
   const out = [];
-  for (const tier of [shuffle(tier1), shuffle(tier2), shuffle(tier3)]) for (const e of tier) if (out.length < n) out.push(e);
+  for (const tier of [shuffle(tier1), shuffle(tier2), shuffle(tier3)]) for (const e of tier) {
+    if (out.length >= n) break;
+    if (byLabel && out.some((x) => x.label === e.label)) continue;
+    out.push(e);
+  }
   return out;
 }
 
@@ -24,23 +39,34 @@ const modeFor = (e) => (hasAudio(e.id) ? 'audio' : 'label');
 function chooseSpec(target, pool, nOptions) {
   const type = target.kind === 'letter' ? 'letter' : 'choose';
   const basePool = type === 'letter' ? pool.filter((e) => e.kind === 'letter') : pool.filter((e) => e.kind !== 'letter' && e.kind !== 'name');
-  const options = shuffle([target, ...pickDistractors(target, basePool, nOptions - 1)]);
+  const mode = modeFor(target);
+  const options = shuffle([target, ...pickDistractors(target, basePool, nOptions - 1, mode !== 'audio')]);
   if (options.length < 2) return null;
-  return { type, target, options, mode: modeFor(target), group: target.group };
+  return { type, target, options, mode, group: target.group };
 }
 
 export function buildPractice(lesson) {
   const pool = knownUpTo(lesson.id);
-  const fresh = lesson.kind === 'review' ? knownUpTo(lesson.id).filter((e) => e.kind !== 'name') : lessonElements(lesson);
+  const fresh = lesson.kind === 'review' ? moduleElementsOf(lesson).filter((e) => e.kind !== 'name') : lessonElements(lesson);
   const specs = [];
-  for (const e of shuffle(fresh)) { const s = chooseSpec(e, pool, 2); if (s) specs.push(s); }
-  for (const e of shuffle(fresh)) { const s = chooseSpec(e, pool, 4); if (s) specs.push(s); }
+  // не больше 10 заданий каждого вида, чтобы занятие укладывалось в 10–15 минут
+  const letters = fresh.filter((e) => e.kind === 'letter');
+  const rest = shuffle(fresh.filter((e) => e.kind !== 'letter'));
+  for (const e of [...letters, ...rest].slice(0, 10)) { const s = chooseSpec(e, pool, 2); if (s) specs.push(s); }
+  for (const e of [...letters, ...shuffle(rest)].slice(0, 10)) { const s = chooseSpec(e, pool, 4); if (s) specs.push(s); }
   const matchable = shuffle(fresh.filter((e) => e.kind !== 'letter'));
   if (matchable.length >= 3) specs.push({ type: 'match', pairs: matchable.slice(0, 4) });
   const withAudio = fresh.filter((e) => e.kind !== 'letter' && hasAudio(e.id));
   for (const t of shuffle(withAudio).slice(0, 2)) {
     const other = pickDistractors(t, pool.filter((e) => hasAudio(e.id) && e.kind !== 'letter' && e.kind !== 'name'), 1)[0];
     if (other) specs.push({ type: 'which', target: t, other });
+  }
+  // пары для сравнения из урока повторения
+  for (const [a, b] of lesson.contrast || []) {
+    const ea = el(a), eb = el(b);
+    if (!ea || !eb) continue;
+    if (hasAudio(a) && hasAudio(b)) specs.push({ type: 'which', target: shuffle([ea, eb])[0], other: null, pair: [ea, eb] });
+    else specs.push({ type: 'choose', target: ea, options: shuffle([ea, eb]), mode: 'label', group: 'сравнение' });
   }
   const readable = fresh.filter((e) => e.kind !== 'letter');
   for (const t of shuffle(readable).slice(0, 2)) specs.push({ type: 'read', target: t });
@@ -52,7 +78,7 @@ export function buildPractice(lesson) {
 // Тест урока: по PER_GROUP_QUESTIONS вопросов на каждую новую букву / огласовку, плюс сочетания
 export function buildTest(lesson) {
   const pool = knownUpTo(lesson.id);
-  if (lesson.kind !== 'lesson') return buildMixedTest(lesson.kind === 'intro' ? moduleElementsOf(lesson) : pool.filter((e) => e.kind !== 'name'), pool, lesson.kind === 'intro' ? 15 : 12);
+  if (lesson.kind !== 'lesson') return buildMixedTest(moduleElementsOf(lesson).filter((e) => e.kind !== 'name'), pool, lesson.kind === 'intro' ? 15 : 14);
   const fresh = lessonElements(lesson);
   const groups = [...new Set(fresh.map((e) => e.group))];
   const questions = [];
@@ -66,7 +92,7 @@ export function buildTest(lesson) {
       const s = chooseSpec(order[i++ % order.length], pool, 4);
       if (s) qs.push(s);
     }
-    if (qs.length) { questions.push(...qs); if (g !== 'сочетания') gated.push(g); }
+    if (qs.length) { questions.push(...qs); if (!UNGATED.has(g)) gated.push(g); }
   }
   return { questions: spreadOut(questions), gated };
 }
@@ -196,7 +222,8 @@ function renderMatch(box, spec, { finish, continueBtn }) {
 }
 
 function renderWhich(box, spec, { finish, continueBtn }) {
-  const { target, other } = spec;
+  const { target } = spec;
+  const other = spec.other || spec.pair.find((x) => x.id !== target.id);
   const order = shuffle([target, other]);
   box.append(h('p', 'Какая запись соответствует написанному?'), h('div.prompt', ar(target.ar)));
   const row = h('div.row', { style: 'justify-content:center' });
@@ -222,6 +249,7 @@ function renderRead(box, spec, { continueBtn, lesson }) {
   const controls = h('div.row', { style: 'justify-content:center' });
   if (hasAudio(t.id)) controls.append(playBtn(t.id, '▶ Чтец'), playBtn(t.id, '🐢 Медленно', { slow: true }));
   else controls.append(h('span.notice', 'Запись чтеца ещё не загружена.'));
+  if (isSynth(t.id)) box.append(h('p.notice', 'Сейчас звучит черновой синтез, а не чтец. Сверяйте произношение с преподавателем.'));
   box.append(controls);
   box.append(recorderWidget(t, lesson));
   box.append(h('p.muted.small', 'Это упражнение не ставит оценку: правильность чтения подтверждает преподаватель.'), continueBtn());

@@ -2,6 +2,7 @@ import { h, ar, toast, fmtDate, progressBar } from './ui.js';
 import { sb, session, isAdmin } from './db.js';
 import { course, el, courseElements, lessonElements } from './content.js';
 import { audio, loadAudioIndex, publicUrl, play } from './audio.js';
+import { SUPABASE_URL } from './config.js';
 import { ERROR_TYPES, AUDIO_BUCKET, SUBMISSIONS_BUCKET } from './config.js';
 
 const MASTERED = (m) => m.correct_count >= 3 && m.streak >= 2;
@@ -154,6 +155,7 @@ async function reviewCard(s) {
 async function audioView(body) {
   await loadAudioIndex();
   body.append(h('div.card.info', 'Загрузите запись квалифицированного чтеца для каждого элемента (mp3, m4a, wav, ogg). Ученики слышат запись только после того, как её примет второй проверяющий. Отдельная медленная запись нужна для трудных букв.'));
+  body.append(synthPanel());
   const reciter = h('input', { placeholder: 'Имя чтеца (сохраняется с записью)', value: localStorage.getItem('ms:reciter') || '' });
   reciter.onchange = () => localStorage.setItem('ms:reciter', reciter.value);
   body.append(h('div.card', h('label', 'Чтец'), reciter));
@@ -166,7 +168,7 @@ async function audioView(body) {
   for (const [title, els] of sections) {
     const rows = els.filter((e) => { if (seen.has(e.id) || (title.startsWith('Вступление') && e.kind === 'letter')) return false; seen.add(e.id); return true; });
     if (!rows.length) continue;
-    const tbl = h('table.tbl', h('tr', h('th', ''), h('th', 'Элемент'), h('th', 'Запись'), h('th', 'Медленная'), h('th', 'Статус')));
+    const tbl = h('table.tbl', h('tr', h('th', ''), h('th', 'Элемент'), h('th', 'Запись'), h('th', 'Медленная'), h('th', 'Статус'), h('th', 'Синтез')));
     for (const e of rows) { total++; if (audio.index[e.id]?.approved) approved++; tbl.append(audioRow(e, reciter)); }
     body.append(h('div.card', { style: 'overflow-x:auto' }, h('h3', title), tbl));
   }
@@ -199,7 +201,15 @@ function audioRow(e, reciterInput) {
           r.approved = true; render();
         } }, 'Принять'));
     }
-    tr.append(h('td.ar', { lang: 'ar' }, e.ar), h('td.small', e.label, e.quran ? h('div.muted', `${e.quran.number}:${e.quran.ayah}`) : null, h('div.muted', { style: 'font-size:11px' }, e.id)), h('td', file(false)), h('td', file(true)), h('td', status));
+    const sy = audio.synth[e.id];
+    const synthCell = !sy ? h('span.muted.small', e.quran ? 'не для Корана' : '—') : h('div.row',
+      h('button.btn.sm.secondary', { type: 'button', onclick: () => new Audio(publicUrl(sy.path)).play() }, '▶'),
+      h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
+        const { error } = await sb.from('synth_audio').update({ enabled: !sy.enabled }).eq('element_id', e.id);
+        if (error) return toast(error.message);
+        sy.enabled = !sy.enabled; render();
+      } }, sy.enabled ? 'отключить' : 'включить'), sy.enabled ? null : h('span.badge.grey', 'выкл'));
+    tr.append(h('td.ar', { lang: 'ar' }, e.ar), h('td.small', e.label, e.quran ? h('div.muted', `${e.quran.number}:${e.quran.ayah}`) : null, h('div.muted', { style: 'font-size:11px' }, e.id)), h('td', file(false)), h('td', file(true)), h('td', status), h('td', synthCell));
   };
   render();
   return tr;
@@ -237,4 +247,51 @@ async function rolesView(body) {
         toast(e2 ? e2.message : 'Роль изменена');
       } }, 'Сохранить')));
     } }, 'Найти')), out));
+}
+
+
+// ---------- черновой синтез (Azure) ----------
+// Арабские названия букв для озвучки алфавита
+const LETTER_NAMES = { hamza: 'هَمْزَة', alif: 'أَلِف', ba: 'بَاء', ta: 'تَاء', tha: 'ثَاء', jim: 'جِيم', hha: 'حَاء', kha: 'خَاء', dal: 'دَال', dhal: 'ذَال',
+  ra: 'رَاء', zay: 'زَاي', sin: 'سِين', shin: 'شِين', sad: 'صَاد', dad: 'ضَاد', tta: 'طَاء', zza: 'ظَاء', ayn: 'عَيْن', ghayn: 'غَيْن', fa: 'فَاء',
+  qaf: 'قَاف', kaf: 'كَاف', lam: 'لَام', mim: 'مِيم', nun: 'نُون', ha: 'هَاء', waw: 'وَاو', ya: 'يَاء' };
+
+function synthText(e) {
+  if (e.id.startsWith('name-')) return LETTER_NAMES[e.id.slice(5)];
+  return e.ar;
+}
+
+function synthPanel() {
+  const status = h('p.small.muted', 'Черновая озвучка голосом Azure — только пока нет записи чтеца. Ученик видит пометку «синтез». Слова из Корана синтезом не озвучиваются. Прослушайте и отключите неудачные файлы.');
+  const voice = h('select', h('option', { value: 'ar-SA-HamedNeural' }, 'мужской голос (ar-SA Hamed)'), h('option', { value: 'ar-SA-ZariyahNeural' }, 'женский голос (ar-SA Zariyah)'));
+  const btn = h('button.btn', { type: 'button' }, 'Сгенерировать недостающее');
+  const all = h('label', { style: 'display:flex;gap:6px;align-items:center;color:var(--ink);margin:0' }, h('input', { type: 'checkbox', style: 'width:auto' }), 'перезаписать уже созданные');
+  btn.onclick = async () => {
+    const redo = all.querySelector('input').checked;
+    const els = [...new Map([...course.data.alphabet.map((a) => el(a.id)), ...courseElements()].map((e) => [e.id, e])).values()]
+      .filter((e) => e && !e.quran && !audio.index[e.id] && (redo || !audio.synth[e.id]));
+    if (!els.length) return toast('Нечего генерировать');
+    if (!confirm(`Создать черновую озвучку для ${els.length} элементов?`)) return;
+    btn.disabled = true;
+    const { data: { session: s } } = await sb.auth.getSession();
+    let done = 0, failed = [];
+    for (let i = 0; i < els.length; i += 20) {
+      const batch = els.slice(i, i + 20).map((e) => ({ id: e.id, ar: synthText(e) })).filter((x) => x.ar);
+      status.textContent = `Создаю… ${done} из ${els.length}`;
+      try {
+        const r = await fetch(`${SUPABASE_URL}/functions/v1/synth-audio`, { method: 'POST',
+          headers: { Authorization: `Bearer ${s.access_token}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ items: batch, voice: voice.value }) });
+        const j = await r.json();
+        if (!r.ok) { status.textContent = 'Ошибка: ' + (j.error || r.status); btn.disabled = false; return; }
+        for (const [id, v] of Object.entries(j.results)) if (v !== 'ok') failed.push(id + ': ' + v);
+      } catch (err) { failed.push(String(err)); }
+      done += batch.length;
+    }
+    await loadAudioIndex();
+    status.textContent = `Готово: ${done - failed.length} из ${done}.` + (failed.length ? ' Ошибки: ' + failed.slice(0, 3).join('; ') : '');
+    btn.disabled = false;
+    viewTeacher(document.querySelector('#app'), 'audio');
+  };
+  const count = Object.values(audio.synth).filter((x) => x.enabled).length;
+  return h('div.card', h('h3', 'Черновая озвучка (синтез)'), status, h('p.small', `Создано и включено: ${count}`), h('div.row', voice, btn, all));
 }
