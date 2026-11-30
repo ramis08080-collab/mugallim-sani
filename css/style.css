@@ -134,3 +134,14 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
   .option { font-size: 48px; }
   .prompt .ar { font-size: 64px; }
 }
+
+.hl { color: #c0392b; }
+.rule-q .ar { font-size: 46px; line-height: 2; }
+.tile.rule .ar { font-size: 34px; line-height: 2.1; }
+.tile.rule .ref { font-size: 11px; color: var(--muted); }
+.sura { background: #fff; border: 1px solid var(--line); border-radius: var(--radius); padding: 16px 18px; margin: 12px 0; }
+.sura h3 { text-align: center; margin: 4px 0 2px; }
+.sura .basmala { text-align: center; font-size: 30px; }
+.sura .ayat { font-family: var(--ar); direction: rtl; font-size: 32px; line-height: 2.3; text-align: justify; }
+.sura .num { display: inline-block; font-family: var(--ui); font-size: 13px; color: var(--brand); border: 1px solid var(--brand); border-radius: 50%; min-width: 26px; height: 26px; line-height: 24px; text-align: center; margin: 0 6px; direction: ltr; vertical-align: middle; }
+.option.rulebtn { font-family: var(--ui); font-size: 17px; min-height: 56px; line-height: 1.3; }

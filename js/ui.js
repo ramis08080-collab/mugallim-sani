@@ -45,3 +45,15 @@ export const fmtDate = (t) => new Date(t).toLocaleString('ru-RU', { day: '2-digi
 export function progressBar(pct) {
   return h('div.progress', { title: pct + '%' }, h('span', { style: `width:${pct}%` }));
 }
+
+// Арабский отрывок с выделенной частью (место правила таджвида)
+export function arHl(text, hl) {
+  const span = document.createElement('span');
+  span.className = 'ar'; span.lang = 'ar'; span.dir = 'rtl';
+  const i = hl ? text.indexOf(hl) : -1;
+  if (i < 0) { span.textContent = text; return span; }
+  const mark = document.createElement('span');
+  mark.className = 'hl'; mark.textContent = hl;
+  span.append(text.slice(0, i), mark, text.slice(i + hl.length));
+  return span;
+}

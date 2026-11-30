@@ -22,6 +22,7 @@ export async function loadCourse() {
         course.elements.set(letter.audio, { ...el, id: letter.audio, ar: letter.ar, label: letter.label, kind: 'letter', group: letter.label, lesson: l.id });
       }
       for (const it of l.items || []) course.elements.set(it.id, { ...it, kind: it.kind || 'syllable', lesson: l.id });
+      for (const b of l.suras || []) course.elements.set('sura-' + b.sura, { id: 'sura-' + b.sura, ar: b.name_ar, label: 'сура ' + b.name_ru, kind: 'sura', lesson: l.id });
     }
   }
   return course;
@@ -61,6 +62,8 @@ export function nextLesson(lessonId) {
   const i = course.lessons.findIndex((l) => l.id === lessonId);
   return course.lessons[i + 1] || null;
 }
+
+export const lessonRules = (e) => course.lessonById.get(e.lesson)?.rules || [];
 
 export function quranRef(e) {
   return e?.quran ? `сура «${e.quran.sura}», ${e.quran.number}:${e.quran.ayah}` : '';

@@ -1,4 +1,4 @@
-import { h, ar, esc, toast, progressBar, fmtDate } from './ui.js';
+import { h, ar, arHl, esc, toast, progressBar, fmtDate } from './ui.js';
 import { sb, session, loadSession } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements } from './content.js';
 import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, startLesson, isMastered, syncFromServer } from './store.js';
@@ -129,6 +129,7 @@ export function viewLesson(root, lessonId, tab = 'learn') {
     return;
   }
   startLesson(lesson.id);
+  if (lesson.kind === 'sura') return renderSuraLesson(root, lesson, st);
   const practiced = localStorage.getItem(`ms:${session.user.id}:practiced:${lesson.id}`) === '1' || state.progress[lesson.id]?.status === 'passed';
   root.append(h('div.spread', h('h1', lesson.title), h('div.row', lesson.page ? h('span.badge.grey', 'книга, ' + lesson.page) : null, h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
   const tabs = h('div.tabs');
@@ -171,7 +172,14 @@ function playerBar(ids) {
     ids.filter((i) => !hasAudio(i) || isSynth(i)).length ? h('span.muted', `записей чтеца: ${ids.filter((i) => hasAudio(i) && !isSynth(i)).length} из ${ids.length}` + (ids.some(isSynth) ? ' · остальное — черновой синтез, не эталон' : '')) : null);
 }
 
+function ruleTile(e, showRule) {
+  const t = h('div.tile.rule', { 'data-id': e.id, title: quranRef(e) }, arHl(e.ar, e.hl), showRule ? h('span.lbl', e.group) : null, h('span.ref', quranRef(e)));
+  if (hasAudio(e.id)) { t.onclick = () => play(e.id); t.style.cursor = 'pointer'; } else t.style.cursor = 'default';
+  return t;
+}
+
 function tile(e, showLabel) {
+  if (e.kind === 'rule') return ruleTile(e, showLabel);
   const t = h('div.tile', { 'data-id': e.id, class: hasAudio(e.id) ? '' : 'noaudio', role: 'button', tabindex: 0, title: 'Нажмите, чтобы услышать' },
     ar(e.ar), h('span.lbl', showLabel ? e.label : (hasAudio(e.id) ? '▶' : '')), isSynth(e.id) ? h('span.badge.warn', { style: 'font-size:10px', title: 'Черновая синтезированная озвучка, не эталон чтеца' }, 'синтез') : null);
   const go = async () => { if (!hasAudio(e.id)) return toast('Запись чтеца ещё не загружена'); t.classList.add('playing'); await play(e.id); t.classList.remove('playing'); };
@@ -206,18 +214,44 @@ function renderLearn(body, lesson) {
     }
     const all = course.lessons.filter((l) => l.module === lesson.module && l.kind === 'lesson').flatMap(lessonElements).filter((e) => e.kind === 'word');
     body.append(h('h2', 'Слова модуля'), h('div.grid', all.map((e) => tile(e, settings.translit))));
+  } else if (lesson.rules) {
+    for (const r of lesson.rules) {
+      const list = items.filter((e) => e.rule === r.key);
+      if (!list.length) continue;
+      body.append(h('h2', r.name), h('div.grid', { style: 'grid-template-columns:repeat(auto-fill,minmax(180px,1fr))' }, list.map((e) => ruleTile(e, false))));
+    }
+    body.append(h('p.muted.small', 'Красным выделено место, где действует правило. Под каждым примером — сура и аят. Текст — мединский мусхаф (проект quran-json, источник quranenc.com), примеры сверены с библиотекой «Шамиля».'));
   } else if (items.length) {
     const syl = items.filter((e) => e.kind !== 'word'), words = items.filter((e) => e.kind === 'word');
     if (syl.length) body.append(h('h2', 'Слоги'), h('p.muted.small', 'Нажмите на элемент, чтобы услышать чтеца. Повторите вслух после него.'), h('div.grid', syl.map((e) => tile(e, settings.translit))));
     if (words.length) body.append(h('h2', 'Слова для чтения'), h('div.grid', words.map((e) => tile(e, settings.translit))));
   }
-  const qs = items.filter((e) => e.quran);
+  const qs = items.filter((e) => e.quran && e.kind !== 'rule');
   if (qs.length) body.append(h('p.small.muted', 'Слова из Корана: ', qs.map((e, i) => [i ? '; ' : '', ar(e.ar), ' — ', quranRef(e)])));
   if (lesson.readToTeacher) {
     body.append(h('h2', 'Прочитайте преподавателю'), h('p.muted.small', 'Запишите каждое слово и отправьте. Модуль считается освоенным по чтению после оценки преподавателя.'));
     for (const id of lesson.readToTeacher) { const e = el(id); body.append(h('div.card', h('div.prompt', ar(e.ar)), recorderWidget(e, lesson))); }
   }
   body.append(h('div.row', { style: 'margin-top:16px' }, h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям →')));
+}
+
+function renderSuraLesson(root, lesson, st) {
+  root.append(h('div.spread', h('h1', lesson.title), h('div.row', h('span.badge.grey', 'книга, ' + lesson.page), h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
+  root.append(h('div.card.stack', lesson.text.map((p) => h('p', { style: 'margin:0' }, p))));
+  const basmala = course.lessons.flatMap((l) => l.suras || []).find((b) => b.sura === 1)?.ayat[0].ar;
+  for (const b of lesson.suras) {
+    const box = h('div.sura', h('h3', { lang: 'ar', class: 'ar', style: 'font-size:30px' }, b.name_ar), h('p.muted.small', { style: 'text-align:center;margin:0' }, `сура ${b.name_ru} (${b.sura})` + (b.from > 1 || b.sura === 2 ? `, аяты ${b.from}–${b.to}` : '')));
+    if (b.sura !== 1 && b.sura !== 9 && b.from === 1 && basmala) box.append(h('div.basmala.ar', { lang: 'ar' }, basmala));
+    const ay = h('div.ayat', { lang: 'ar' });
+    for (const a of b.ayat) ay.append(a.ar, ' ', h('span.num', String(a.n)), ' ');
+    box.append(ay, recorderWidget(el('sura-' + b.sura), lesson));
+    root.append(box);
+  }
+  root.append(h('p.muted.small', 'Текст Корана — мединский мусхаф (проект quran-json, источник quranenc.com, CC BY-SA 4.0).'));
+  const nx = nextLesson(lesson.id);
+  root.append(h('div.card.row', state.progress[lesson.id]?.status === 'passed' ? h('span.badge.ok', 'отмечено как прочитанное') :
+    h('button.btn', { type: 'button', onclick: () => { setLessonResult(lesson.id, 100, true, 'самопроверка'); toast('Отмечено'); location.hash = nx ? `#/lesson/${nx.id}` : '#/'; } }, 'Я прочитал(а) — дальше'),
+    h('span.muted.small', 'Правильность чтения подтверждает преподаватель по вашей записи.')));
 }
 
 function renderTest(body, lesson, root) {

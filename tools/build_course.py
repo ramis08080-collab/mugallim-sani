@@ -244,15 +244,10 @@ MODULES = [
 ]
 
 PLANNED = [
-    'Модуль 8. Две соседние буквы с сукуном: идгам и изхар (с. 38–40)',
-    'Модуль 9. Определённый артикль: лунные и солнечные буквы (с. 41–42)',
-    'Модуль 10. Мим с сукуном (с. 43–44)',
-    'Модуль 11. Нун с сукуном и танвин: изхар, идгам, ихфа, икляб (с. 45–53)',
-    'Модуль 12. Калькаля, маленькие буквы, особые случаи (с. 54–62)',
-    'Модуль 13. Остановка и её знаки, сакт (с. 63–66)',
-    'Модуль 14. Виды мадда, раздельные буквы в начале сур (с. 67–72)',
-    'Модуль 15. Особые знаки мусхафа (с. 73–74)',
-    'Модуль 16. Чтение коротких сур (с. 75–85)',
+    'Маленькие буквы, буквы, которые не читаются, особые случаи йэ и уау (с. 55–62)',
+    'Остановка и её знаки, сакт (с. 63–66)',
+    'Раздельные буквы в начале сур (с. 70–72)',
+    'Чёрный кружок и порядковые знаки мусхафа (с. 73–74)',
 ]
 
 QURAN = {'أَمَرَ': {'sura': 'Йусуф', 'number': 12, 'ayah': 40}}
@@ -351,6 +346,11 @@ def main():
                                 'items': extra, 'contrast': pairs, 'readToTeacher': read_ids})
         modules.append({'id': m['id'], 'title': m['title'], 'status': 'book', 'source': f"{m['video']}, {m['pages']}", 'lessons': lessons})
 
+    import tajweed
+    tj, tj_err = tajweed.build(eid, len(modules))
+    errors += tj_err
+    modules += tj
+
     # все слова из readToTeacher должны существовать
     all_ids = {it['id'] for m in modules for l in m['lessons'] for it in l.get('items', [])}
     for m in modules:
@@ -369,6 +369,9 @@ def main():
         'alphabet': alphabet,
         'modules': modules,
     }
+    ids_all = [it['id'] for m in modules for l in m['lessons'] for it in l.get('items', [])]
+    dup = {x for x in ids_all if ids_all.count(x) > 1}
+    if dup: errors.append(f'повторяющиеся id: {sorted(dup)[:5]}')
     if errors:
         print('ОШИБКИ:'); print('\n'.join(errors)); sys.exit(1)
     (root / 'content' / 'course.json').write_text(json.dumps(course, ensure_ascii=False, indent=1))

@@ -1,7 +1,7 @@
 // Генерация и показ упражнений. Сложность растёт: 2 варианта → 4 варианта → соединение → две записи → чтение.
-import { h, ar, shuffle, toast } from './ui.js';
+import { h, ar, arHl, shuffle, toast } from './ui.js';
 import { hasAudio, isSynth, play, stop, settings, startRecording, playBlob } from './audio.js';
-import { lessonElements, knownUpTo, quranRef, course, el } from './content.js';
+import { lessonElements, knownUpTo, quranRef, course, el, lessonRules } from './content.js';
 import { recordAnswer } from './store.js';
 import { PER_GROUP_QUESTIONS } from './config.js';
 import { sendSubmission } from './submit.js';
@@ -36,7 +36,15 @@ function pickDistractors(target, pool, n, byLabel = false) {
 
 const modeFor = (e) => (hasAudio(e.id) ? 'audio' : 'label');
 
+function ruleSpec(target, nOptions) {
+  const rules = lessonRules(target);
+  const right = rules.find((r) => r.key === target.rule);
+  const others = shuffle(rules.filter((r) => r.key !== target.rule)).slice(0, Math.max(1, nOptions - 1));
+  return { type: 'rule', target, options: shuffle([right, ...others]), group: target.group };
+}
+
 function chooseSpec(target, pool, nOptions) {
+  if (target.kind === 'rule') return ruleSpec(target, nOptions);
   const type = target.kind === 'letter' ? 'letter' : 'choose';
   const basePool = type === 'letter' ? pool.filter((e) => e.kind === 'letter') : pool.filter((e) => e.kind !== 'letter' && e.kind !== 'name');
   const mode = modeFor(target);
@@ -54,7 +62,7 @@ export function buildPractice(lesson) {
   const rest = shuffle(fresh.filter((e) => e.kind !== 'letter'));
   for (const e of [...letters, ...rest].slice(0, 10)) { const s = chooseSpec(e, pool, 2); if (s) specs.push(s); }
   for (const e of [...letters, ...shuffle(rest)].slice(0, 10)) { const s = chooseSpec(e, pool, 4); if (s) specs.push(s); }
-  const matchable = shuffle(fresh.filter((e) => e.kind !== 'letter'));
+  const matchable = shuffle(fresh.filter((e) => e.kind !== 'letter' && e.kind !== 'rule'));
   if (matchable.length >= 3) specs.push({ type: 'match', pairs: matchable.slice(0, 4) });
   const withAudio = fresh.filter((e) => e.kind !== 'letter' && hasAudio(e.id));
   for (const t of shuffle(withAudio).slice(0, 2)) {
@@ -149,7 +157,7 @@ export function runSequence(root, specs, { lesson, test = false, title = '', onD
       else answered++;
     };
     const continueBtn = () => h('button.btn', { type: 'button', onclick: next, style: 'margin-top:14px' }, queue.length ? 'Дальше' : 'Завершить');
-    ({ choose: renderChoose, letter: renderChoose, match: renderMatch, which: renderWhich, read: renderRead })[spec.type](box, spec, { finish, continueBtn, test, lesson });
+    ({ choose: renderChoose, letter: renderChoose, match: renderMatch, which: renderWhich, read: renderRead, rule: renderRule })[spec.type](box, spec, { finish, continueBtn, test, lesson });
   }
   next();
 }
@@ -185,6 +193,26 @@ function renderChoose(box, spec, { finish, continueBtn, test }) {
     opts.append(b);
   }
   box.append(prompt, opts);
+}
+
+function renderRule(box, spec, { finish, continueBtn, test }) {
+  const t = spec.target;
+  box.append(h('p', 'Какое правило в выделенном месте?'), h('div.prompt.rule-q', arHl(t.ar, t.hl), h('p.muted.small', quranRef(t))));
+  const opts = h('div.options');
+  let done = false;
+  for (const o of spec.options) {
+    const b = h('button.option.rulebtn', { type: 'button' }, o.name);
+    b.onclick = () => {
+      if (done) return; done = true;
+      const ok = o.key === t.rule;
+      b.classList.add(ok ? 'correct' : 'wrong');
+      [...opts.children].forEach((c, i) => { if (spec.options[i].key === t.rule) c.classList.add('correct'); else if (c !== b) c.classList.add('dim'); });
+      finish(ok, t);
+      box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : `Неверно. Здесь: ${t.group}.`), continueBtn());
+    };
+    opts.append(b);
+  }
+  box.append(opts);
 }
 
 function renderMatch(box, spec, { finish, continueBtn }) {
@@ -245,7 +273,7 @@ function renderWhich(box, spec, { finish, continueBtn }) {
 function renderRead(box, spec, { continueBtn, lesson }) {
   const t = spec.target;
   const ref = quranRef(t);
-  box.append(h('p', 'Прочитайте вслух и сравните с чтецом.'), h('div.prompt', ar(t.ar), ref ? h('p.muted.small', 'Слово из Корана: ' + ref) : null));
+  box.append(h('p', 'Прочитайте вслух и сравните с чтецом.'), h('div.prompt' + (t.kind === 'rule' ? '.rule-q' : ''), t.kind === 'rule' ? arHl(t.ar, t.hl) : ar(t.ar), ref ? h('p.muted.small', 'Из Корана: ' + ref) : null));
   const controls = h('div.row', { style: 'justify-content:center' });
   if (hasAudio(t.id)) controls.append(playBtn(t.id, '▶ Чтец'), playBtn(t.id, '🐢 Медленно', { slow: true }));
   else controls.append(h('span.notice', 'Запись чтеца ещё не загружена.'));
