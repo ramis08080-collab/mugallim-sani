@@ -35,7 +35,8 @@
 - `js/vendor/supabase.js` — библиотека supabase-js (MIT).
 - `fonts/` — Scheherazade New и Inter (SIL OFL 1.1).
 - Схема базы (таблицы, правила доступа RLS, хранилища) — в истории миграций проекта Supabase: Database → Migrations.
-- База: отдельный проект Supabase `mugallim-sani`.
+- База: отдельный проект Supabase `mugallim-sani`. Схема — `supabase/migrations/`, серверная функция — `supabase/functions/`.
+- Точка восстановления и как к ней вернуться — `RESTORE.md`.
 
 ## Публикация
 
