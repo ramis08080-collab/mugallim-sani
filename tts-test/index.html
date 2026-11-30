@@ -1,0 +1,39 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Сравнение озвучки — Мугаллим сани</title>
+<meta name="robots" content="noindex">
+<link rel="stylesheet" href="../css/fonts.css">
+<link rel="stylesheet" href="../css/style.css">
+<style>
+  .app { max-width: 1200px; }
+  table.cmp { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--line); border-radius: var(--radius); }
+  .cmp th, .cmp td { border-bottom: 1px solid var(--line); padding: 8px; vertical-align: top; font-size: 13px; }
+  .cmp th { position: sticky; top: 52px; background: #faf8f3; z-index: 2; text-align: center; }
+  .cmp td.frag { width: 230px; }
+  .cmp td.frag .ar { font-size: 38px; line-height: 1.9; display: block; text-align: right; }
+  .cell { display: flex; flex-direction: column; gap: 6px; align-items: center; min-width: 120px; }
+  .cell .row { gap: 4px; justify-content: center; }
+  .v { border: 1px solid var(--line); background: #fff; border-radius: 8px; padding: 3px 8px; cursor: pointer; font-size: 13px; }
+  .v.on.ok { background: var(--ok-soft); border-color: var(--ok); }
+  .v.on.minor { background: var(--warn-soft); border-color: var(--warn); }
+  .v.on.wrong { background: var(--bad-soft); border-color: var(--bad); }
+  .cell input[type=text] { font-size: 12px; padding: 4px 6px; }
+  .missing { color: var(--muted); font-size: 12px; }
+  .grp td { background: var(--brand-soft); font-weight: 600; }
+  .sum td, .sum th { text-align: center; }
+  .play { min-height: 34px; }
+  .play.playing { background: var(--brand-soft); }
+  @media (max-width: 800px) { .cmp td.frag { width: 140px; } .cmp td.frag .ar { font-size: 30px; } }
+</style>
+</head>
+<body>
+<header class="topbar"><a href="../" class="brand"><span class="brand-ar" lang="ar">م</span> Мугаллим сани</a><nav class="nav"><a href="../">← в приложение</a></nav></header>
+<main class="app" id="app"><p class="muted">Загрузка…</p></main>
+<div id="toast" class="toast" hidden></div>
+<script src="../js/vendor/supabase.js"></script>
+<script type="module" src="tts-test.js"></script>
+</body>
+</html>
