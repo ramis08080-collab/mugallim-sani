@@ -1,5 +1,5 @@
 // Прогресс ученика: хранится на устройстве и отправляется в базу. Без сети копится очередь.
-import { sb, session } from './db.js';
+import { sb, session, isStaff } from './db.js';
 import { REVIEW_DAYS } from './config.js';
 import { course, courseElements } from './content.js';
 
@@ -119,6 +119,8 @@ export const isMastered = (m) => !!m && m.c >= 3 && m.s >= 2;
 export function lessonStatus(lesson) {
   const p = state.progress[lesson.id];
   if (p?.status === 'passed') return 'passed';
+  // черновой модуль преподаватель просматривает без последовательной блокировки
+  if (isStaff() && course.data.modules.find((m) => m.id === lesson.module)?.status === 'draft') return p ? 'current' : 'open';
   const i = course.lessons.indexOf(lesson);
   if (i === 0) return p ? 'current' : 'open';
   const prev = course.lessons[i - 1];

@@ -1,5 +1,5 @@
 import { sb, session, loadSession, isStaff, isAdmin } from './db.js';
-import { loadCourse } from './content.js';
+import { loadCourse, applyVisibility } from './content.js';
 import { loadLocal, syncFromServer, flush } from './store.js';
 import { loadAudioIndex, stop } from './audio.js';
 import { h } from './ui.js';
@@ -57,6 +57,7 @@ async function start() {
     return;
   }
   await loadSession();
+  applyVisibility(isStaff());
   loadLocal();
   await loadAudioIndex();
   sb.auth.onAuthStateChange(async (event) => {
@@ -64,6 +65,7 @@ async function start() {
     if (event === 'SIGNED_IN' || event === 'SIGNED_OUT') {
       const was = session.user?.id;
       await loadSession();
+      applyVisibility(isStaff());
       if (was !== session.user?.id) { loadLocal(); await loadAudioIndex(); syncFromServer().catch(() => {}); route(); }
     }
     if (event === 'USER_UPDATED') recovery = false;

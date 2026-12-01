@@ -7,6 +7,18 @@ export async function loadCourse() {
   const data = res && res.ok ? await res.json() : JSON.parse(localStorage.getItem('ms:course') || 'null');
   if (!data) throw new Error('Не удалось загрузить учебный материал');
   localStorage.setItem('ms:course', JSON.stringify(data));
+  course.full = data;
+  index({ ...data, modules: data.modules.filter((m) => m.status !== 'draft') });
+  return course;
+}
+
+// Черновые модули (status: 'draft') видят только преподаватели — до проверки материала.
+export function applyVisibility(staff) {
+  if (!course.full) return;
+  index({ ...course.full, modules: course.full.modules.filter((m) => staff || m.status !== 'draft') });
+}
+
+function index(data) {
   course.data = data;
   course.lessons = [];
   course.elements.clear();
@@ -25,8 +37,9 @@ export async function loadCourse() {
       for (const b of l.suras || []) course.elements.set('sura-' + b.sura, { id: 'sura-' + b.sura, ar: b.name_ar, label: 'сура ' + b.name_ru, kind: 'sura', lesson: l.id });
     }
   }
-  return course;
 }
+
+export const levelOf = (lesson) => course.data.modules.find((m) => m.id === lesson.module)?.level || 1;
 
 export const el = (id) => course.elements.get(id);
 

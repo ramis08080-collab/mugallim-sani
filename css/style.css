@@ -145,3 +145,17 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .sura .ayat { font-family: var(--ar); direction: rtl; font-size: 32px; line-height: 2.3; text-align: justify; }
 .sura .num { display: inline-block; font-family: var(--ui); font-size: 13px; color: var(--brand); border: 1px solid var(--brand); border-radius: 50%; min-width: 26px; height: 26px; line-height: 24px; text-align: center; margin: 0 6px; direction: ltr; vertical-align: middle; }
 .option.rulebtn { font-family: var(--ui); font-size: 17px; min-height: 56px; line-height: 1.3; }
+
+/* Уровень 2: матн */
+.level-head { margin: 28px 0 4px; padding-top: 12px; border-top: 2px solid var(--line); }
+.bayt { display: grid; grid-template-columns: 34px 1fr; gap: 4px 12px; align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.bayt:last-child { border-bottom: 0; }
+.bayt-n { grid-row: span 2; width: 30px; height: 30px; border-radius: 50%; background: var(--brand-2, #2f6f5e); color: #fff; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 600; margin-top: 8px; }
+.bayt-ar { font-family: var(--ar); font-size: 26px; line-height: 1.9; direction: rtl; text-align: right; display: flex; flex-wrap: wrap; gap: 4px 16px; justify-content: flex-start; }
+.prompt.bayt-ar { justify-content: center; font-size: 28px; }
+.bayt-sep { color: var(--muted, #888); font-size: 18px; align-self: center; }
+.bayt-tr { margin: 0; color: var(--ink); }
+.tbl.words td.ar { font-family: var(--ar); font-size: 24px; direction: rtl; text-align: right; white-space: nowrap; }
+.options.wide { grid-template-columns: 1fr; }
+.options.wide .option, .card .options .option { overflow-wrap: anywhere; }
+.tbl.words { width: auto; } .tbl.words td { padding-right: 18px; }

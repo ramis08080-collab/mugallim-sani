@@ -345,6 +345,13 @@ def main():
     tj, tj_err = tajweed.build(eid, len(modules))
     errors += tj_err
     modules += tj
+    for m in modules:
+        m.setdefault('level', 1)
+
+    import tuhfa
+    t2, t2_err = tuhfa.build(eid)
+    errors += t2_err
+    modules += t2
 
     # все слова из readToTeacher должны существовать
     all_ids = {it['id'] for m in modules for l in m['lessons'] for it in l.get('items', [])}
@@ -361,6 +368,8 @@ def main():
         'book': '«Муаллим сани — Правила чтения Священного Корана», А. Максуди; изд. «Ай Медиа», Альметьевск, 2010',
         'note': 'Порядок уроков и упражнения следуют книге (изд. «Ай Медиа», 2010). Пояснения написаны для приложения заново. Материал проверяет преподаватель.',
         'planned': PLANNED,
+        'levels': [{'n': 1, 'title': 'Уровень 1. «Муаллим сани»: чтение'},
+                   {'n': 2, 'title': 'Уровень 2. «Тухфат аль-Атфаль»: таджвид', 'note': 'Матн аль-Джамзури (ум. после 1198 г. х.) по «Шамиле» № 9632. Перевод смысловой. Объяснения — пересказ по краткому шарху Али ад-Даббаа и книгам таджвида.'}],
         'alphabet': alphabet,
         'modules': modules,
     }

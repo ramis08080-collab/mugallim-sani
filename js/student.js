@@ -1,5 +1,5 @@
 import { h, ar, arHl, esc, toast, progressBar, fmtDate } from './ui.js';
-import { sb, session, loadSession } from './db.js';
+import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements } from './content.js';
 import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, startLesson, isMastered, syncFromServer } from './store.js';
 import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
@@ -92,8 +92,15 @@ export async function viewHome(root) {
       h('div.row', { style: 'margin-top:8px' }, due.map((e) => h('span.badge', { style: 'font-size:26px;line-height:1.9;padding:0 12px;background:#fff;border:1px solid var(--line);color:var(--ink)' }, ar(e.ar))))));
   }
 
+  let shownLevel = null;
   for (const m of course.data.modules) {
-    const card = h('div.card', h('div.spread', h('h2', { style: 'margin:0' }, m.title), m.source ? h('span.badge.grey', m.source) : null));
+    const lv = m.level || 1;
+    if (course.data.levels?.length && lv !== shownLevel && course.data.modules.some((x) => (x.level || 1) !== 1)) {
+      shownLevel = lv;
+      const L = course.data.levels.find((x) => x.n === lv);
+      root.append(h('h2.level-head', L ? L.title : `Уровень ${lv}`), L?.note ? h('p.muted.small', L.note) : null);
+    }
+    const card = h('div.card', h('div.spread', h('h2', { style: 'margin:0' }, m.title), h('div.row', m.status === 'draft' ? h('span.badge.warn', 'черновик — видят только преподаватели') : null, m.source ? h('span.badge.grey', m.source) : null)));
     const ul = h('ul.lesson-list');
     for (const l of m.lessons) {
       const st = lessonStatus(l);
@@ -131,7 +138,7 @@ export function viewLesson(root, lessonId, tab = 'learn') {
   startLesson(lesson.id);
   if (lesson.kind === 'sura') return renderSuraLesson(root, lesson, st);
   const practiced = localStorage.getItem(`ms:${session.user.id}:practiced:${lesson.id}`) === '1' || state.progress[lesson.id]?.status === 'passed';
-  root.append(h('div.spread', h('h1', lesson.title), h('div.row', lesson.page ? h('span.badge.grey', 'книга, ' + lesson.page) : null, h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
+  root.append(h('div.spread', h('h1', lesson.title), h('div.row', lesson.page ? h('span.badge.grey', (lesson.matn || lesson.matnAll ? 'матн, ' : 'книга, ') + lesson.page) : null, h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
   const tabs = h('div.tabs');
   const tabList = lesson.kind === 'intro' ? [['learn', '1. Вступление'], ['test', 'Входной тест']] : [['learn', '1. Изучение'], ['practice', '2. Упражнения'], ['test', '3. Тест']];
   for (const [id, label] of tabList) tabs.append(h('a', { href: `#/lesson/${lesson.id}/${id}`, class: tab === id ? 'active' : '' }, label));
@@ -187,8 +194,30 @@ function tile(e, showLabel) {
   return t;
 }
 
+function baytBlock(b) {
+  return h('div.bayt', h('span.bayt-n', String(b.n)),
+    h('div.bayt-ar', { lang: 'ar' }, h('span', b.sadr), h('span.bayt-sep', '٭'), h('span', b.ajuz)),
+    b.tr ? h('p.bayt-tr', b.tr) : null);
+}
+
+function renderMatn(body, lesson) {
+  body.append(h('h2', 'Бейты'), h('div.card.stack', lesson.matn.map(baytBlock),
+    h('p.muted.small', 'Перевод смысловой. Текст матна — «Тухфат аль-Атфаль», библиотека «Шамиля», книга № 9632.')));
+  if (lesson.words?.length) body.append(h('h3', 'Пословно'), h('div.card', h('table.tbl.words', lesson.words.map((w) => h('tr', h('td.ar', { lang: 'ar' }, w.ar), h('td', w.ru))))));
+  for (const sec of lesson.sections || []) body.append(h('div.card.stack', h('h3', { style: 'margin:0' }, sec.h), sec.p.map((x) => h('p', { style: 'margin:0' }, x))));
+  if (lesson.mistakes?.length) body.append(h('div.card.notice', h('b', 'Частые ошибки русскоязычных'), h('ul', lesson.mistakes.map((x) => h('li', x)))));
+  if (isStaff() && lesson.notes?.length) body.append(h('div.card', { style: 'border-color:#c9a227;background:#fffbea' }, h('b', '⚠ Для преподавателя (ученики этого не видят)'), h('ul', lesson.notes.map((x) => h('li', x)))));
+}
+
 function renderLearn(body, lesson) {
   body.append(h('div.card.stack', (lesson.text || []).map((p) => h('p', { style: 'margin:0' }, p))));
+  if (lesson.matn) renderMatn(body, lesson);
+  if (lesson.matnAll) {
+    const m = course.data.modules.find((x) => x.id === lesson.module);
+    body.append(h('h2', 'Все бейты модуля'), h('div.card.stack', m.lessons.flatMap((l) => l.matn || []).map(baytBlock)));
+    body.append(h('div.row', { style: 'margin-top:16px' }, h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям →')));
+    return;
+  }
   if (lesson.kind === 'intro') {
     const alpha = course.data.alphabet;
     body.append(playerBar(alpha.map((a) => a.id)));
@@ -215,6 +244,7 @@ function renderLearn(body, lesson) {
     const all = course.lessons.filter((l) => l.module === lesson.module && l.kind === 'lesson').flatMap(lessonElements).filter((e) => e.kind === 'word');
     body.append(h('h2', 'Слова модуля'), h('div.grid', all.map((e) => tile(e, settings.translit))));
   } else if (lesson.rules) {
+    if (lesson.matn) body.append(h('h2', 'Примеры из Корана'));
     for (const r of lesson.rules) {
       const list = items.filter((e) => e.rule === r.key);
       if (!list.length) continue;
@@ -256,7 +286,7 @@ function renderSuraLesson(root, lesson, st) {
 
 function renderTest(body, lesson, root) {
   const { questions, gated } = buildTest(lesson);
-  body.append(h('div.card.info', `Тест: ${questions.length} вопросов. Чтобы пройти, нужно не меньше ${PASS_PERCENT}% верных` + (gated.length ? ` и каждая новая буква или огласовка — минимум ${PER_GROUP_MIN} из ${PER_GROUP_QUESTIONS}.` : '.') + ' Подсказок во время теста нет.'),
+  body.append(h('div.card.info', `Тест: ${questions.length} вопросов. Чтобы пройти, нужно не меньше ${lesson.pass || PASS_PERCENT}% верных` + (gated.length ? ` и каждая новая буква или огласовка — минимум ${PER_GROUP_MIN} из ${PER_GROUP_QUESTIONS}.` : '.') + ' Подсказок во время теста нет.'),
     h('button.btn', { type: 'button', onclick: start }, 'Начать тест'));
   function start() {
     body.innerHTML = '';
@@ -268,7 +298,7 @@ function renderTest(body, lesson, root) {
     const byGroup = {};
     for (const r of res) { (byGroup[r.group] ||= { ok: 0, n: 0, wrong: new Set() }).n++; if (r.ok) byGroup[r.group].ok++; else byGroup[r.group].wrong.add(r.el.id); }
     const failedGroups = gated.filter((g) => byGroup[g] && byGroup[g].ok < Math.ceil((PER_GROUP_MIN / PER_GROUP_QUESTIONS) * byGroup[g].n));
-    const passed = score >= PASS_PERCENT && !failedGroups.length;
+    const passed = score >= (lesson.pass || PASS_PERCENT) && !failedGroups.length;
     const wrongIds = [...new Set(res.filter((r) => !r.ok).map((r) => r.el.id))];
 
     if (lesson.kind === 'intro') {

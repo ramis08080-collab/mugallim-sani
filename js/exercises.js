@@ -14,7 +14,7 @@ const CONFUSABLE = {
   'гайн': ['эйн'], 'хэмзэ': ['эйн', 'hэ'], 'дэль': ['дад', 'зэль'], 'дад': ['дэль', 'сад'], 'зэль': ['зэй', 'за', 'дэль'],
   'за': ['зэль', 'та'], 'кэф': ['каф'], 'каф': ['кэф', 'фэ'], 'фэ': ['каф'], 'лэм': ['кэф'], 'мим': ['бэ'], 'уау': ['фэ'],
 };
-const UNGATED = new Set(['слова', 'сравнение', 'сочетания']);
+const UNGATED = new Set(['слова', 'сравнение', 'сочетания', 'матн']);
 
 function pickDistractors(target, pool, n, byLabel = false) {
   const labels = new Set([target.label]);
@@ -43,7 +43,25 @@ function ruleSpec(target, nOptions) {
   return { type: 'rule', target, options: shuffle([right, ...others]), group: target.group };
 }
 
+// Бейты матна: «выбери второе полустишие» или «вставь пропущенное слово»
+const allBayts = () => course.lessons.flatMap((l) => (l.items || []).filter((i) => i.kind === 'bayt')).map((i) => el(i.id));
+const baytWords = (t) => t.split(/\s+/).filter((w) => w.replace(/[\u064B-\u0652\u0670]/g, '').length > 1);
+
+function baytSpec(target) {
+  const others = allBayts().filter((b) => b.id !== target.id);
+  if (Math.random() < 0.5 && others.length >= 3) {
+    const opts = shuffle([target.ajuz, ...shuffle(others.map((b) => b.ajuz)).slice(0, 3)]);
+    return { type: 'bayt', mode: 'next', target, options: opts, answer: target.ajuz, group: target.group };
+  }
+  const words = baytWords(target.ajuz);
+  const word = shuffle(words)[0];
+  const pool = [...new Set(others.flatMap((b) => baytWords(b.sadr + ' ' + b.ajuz)))].filter((w) => w !== word);
+  if (!word || pool.length < 3) return null;
+  return { type: 'bayt', mode: 'gap', target, word, options: shuffle([word, ...shuffle(pool).slice(0, 3)]), answer: word, group: target.group };
+}
+
 function chooseSpec(target, pool, nOptions) {
+  if (target.kind === 'bayt') return baytSpec(target);
   if (target.kind === 'rule') return ruleSpec(target, nOptions);
   const type = target.kind === 'letter' ? 'letter' : 'choose';
   const basePool = type === 'letter' ? pool.filter((e) => e.kind === 'letter') : pool.filter((e) => e.kind !== 'letter' && e.kind !== 'name');
@@ -62,7 +80,7 @@ export function buildPractice(lesson) {
   const rest = shuffle(fresh.filter((e) => e.kind !== 'letter'));
   for (const e of [...letters, ...rest].slice(0, 10)) { const s = chooseSpec(e, pool, 2); if (s) specs.push(s); }
   for (const e of [...letters, ...shuffle(rest)].slice(0, 10)) { const s = chooseSpec(e, pool, 4); if (s) specs.push(s); }
-  const matchable = shuffle(fresh.filter((e) => e.kind !== 'letter' && e.kind !== 'rule'));
+  const matchable = shuffle(fresh.filter((e) => e.kind !== 'letter' && e.kind !== 'rule' && e.kind !== 'bayt'));
   if (matchable.length >= 3) specs.push({ type: 'match', pairs: matchable.slice(0, 4) });
   const withAudio = fresh.filter((e) => e.kind !== 'letter' && hasAudio(e.id));
   for (const t of shuffle(withAudio).slice(0, 2)) {
@@ -157,7 +175,7 @@ export function runSequence(root, specs, { lesson, test = false, title = '', onD
       else answered++;
     };
     const continueBtn = () => h('button.btn', { type: 'button', onclick: next, style: 'margin-top:14px' }, queue.length ? 'Дальше' : 'Завершить');
-    ({ choose: renderChoose, letter: renderChoose, match: renderMatch, which: renderWhich, read: renderRead, rule: renderRule })[spec.type](box, spec, { finish, continueBtn, test, lesson });
+    ({ choose: renderChoose, letter: renderChoose, match: renderMatch, which: renderWhich, read: renderRead, rule: renderRule, bayt: renderBayt })[spec.type](box, spec, { finish, continueBtn, test, lesson });
   }
   next();
 }
@@ -209,6 +227,29 @@ function renderRule(box, spec, { finish, continueBtn, test }) {
       [...opts.children].forEach((c, i) => { if (spec.options[i].key === t.rule) c.classList.add('correct'); else if (c !== b) c.classList.add('dim'); });
       finish(ok, t);
       box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : `Неверно. Здесь: ${t.group}.`), continueBtn());
+    };
+    opts.append(b);
+  }
+  box.append(opts);
+}
+
+function renderBayt(box, spec, { finish, continueBtn, test }) {
+  const t = spec.target;
+  const gapped = spec.mode === 'gap' ? t.ajuz.replace(spec.word, ' ____ ') : '…';
+  box.append(h('p', spec.mode === 'next' ? `Бейт ${t.n}: выберите второе полустишие` : `Бейт ${t.n}: какое слово пропущено?`),
+    h('div.prompt.bayt-ar', { lang: 'ar' }, h('span', t.sadr), h('span.bayt-sep', '٭'), h('span', gapped)));
+  const opts = h('div.options' + (spec.mode === 'next' ? '.wide' : ''));
+  let done = false;
+  for (const o of spec.options) {
+    const b = h('button.option', { type: 'button', lang: 'ar', style: spec.mode === 'next' ? 'font-size:24px;line-height:1.8' : 'font-size:30px' }, o);
+    b.onclick = () => {
+      if (done) return; done = true;
+      const ok = o === spec.answer;
+      b.classList.add(ok ? 'correct' : 'wrong');
+      [...opts.children].forEach((c, i) => { if (spec.options[i] === spec.answer) c.classList.add('correct'); else if (c !== b) c.classList.add('dim'); });
+      finish(ok, t);
+      box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : ['Неверно. Бейт целиком: ', h('span', { lang: 'ar', class: 'ar' }, `${t.sadr} ٭ ${t.ajuz}`)]),
+        !test && t.tr ? h('p.muted.small', 'Смысл: ' + t.tr) : null, continueBtn());
     };
     opts.append(b);
   }
@@ -273,7 +314,7 @@ function renderWhich(box, spec, { finish, continueBtn }) {
 function renderRead(box, spec, { continueBtn, lesson }) {
   const t = spec.target;
   const ref = quranRef(t);
-  box.append(h('p', 'Прочитайте вслух и сравните с чтецом.'), h('div.prompt' + (t.kind === 'rule' ? '.rule-q' : ''), t.kind === 'rule' ? arHl(t.ar, t.hl) : ar(t.ar), ref ? h('p.muted.small', 'Из Корана: ' + ref) : null));
+  box.append(h('p', 'Прочитайте вслух и сравните с чтецом.'), h('div.prompt' + (t.kind === 'rule' ? '.rule-q' : ''), t.kind === 'rule' ? arHl(t.ar, t.hl) : t.kind === 'bayt' ? h('div.bayt-ar', { lang: 'ar' }, h('span', t.sadr), h('span.bayt-sep', '٭'), h('span', t.ajuz)) : ar(t.ar), ref ? h('p.muted.small', 'Из Корана: ' + ref) : null));
   const controls = h('div.row', { style: 'justify-content:center' });
   if (hasAudio(t.id)) controls.append(playBtn(t.id, '▶ Чтец'), playBtn(t.id, '🐢 Медленно', { slow: true }));
   else controls.append(h('span.notice', 'Запись чтеца ещё не загружена.'));
