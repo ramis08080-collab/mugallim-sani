@@ -122,8 +122,12 @@ export function lessonStatus(lesson) {
   // черновой модуль преподаватель просматривает без последовательной блокировки
   if (isStaff() && course.data.modules.find((m) => m.id === lesson.module)?.status === 'draft') return p ? 'current' : 'open';
   const i = course.lessons.indexOf(lesson);
-  if (i === 0) return p ? 'current' : 'open';
-  const prev = course.lessons[i - 1];
+  // предыдущий обычный урок (входные тесты в цепочке не участвуют)
+  let j = i - 1;
+  while (j >= 0 && course.lessons[j].kind === 'entry') j--;
+  if (lesson.kind === 'entry') return j >= 0 && state.progress[course.lessons[j].id]?.status === 'passed' ? 'passed' : 'open';
+  if (j < 0) return p ? 'current' : 'open';
+  const prev = course.lessons[j];
   return state.progress[prev.id]?.status === 'passed' ? (p ? 'current' : 'open') : 'locked';
 }
 

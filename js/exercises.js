@@ -104,6 +104,15 @@ export function buildPractice(lesson) {
 // Тест урока: по PER_GROUP_QUESTIONS вопросов на каждую новую букву / огласовку, плюс сочетания
 export function buildTest(lesson) {
   const pool = knownUpTo(lesson.id);
+  if (lesson.kind === 'entry') {
+    // входной тест: материал всех предыдущих уровней — буквы, слоги, слова, правила
+    const all = Array.from({ length: levelOf(lesson) - 1 }, (_, k) => levelElements(k + 1)).flat();
+    const n = lesson.questions || 30;
+    const pick = (kinds, k) => shuffle(all.filter((e) => kinds.includes(e.kind))).slice(0, k).map((e) => chooseSpec(e, all, 4)).filter(Boolean);
+    const qs = [...pick(['letter'], Math.round(n * 0.2)), ...pick(['syllable'], Math.round(n * 0.2)), ...pick(['word'], Math.round(n * 0.3))];
+    qs.push(...pick(['rule'], n - qs.length));
+    return { questions: shuffle(qs), gated: [] };
+  }
   if (lesson.exam) {
     // экзамен уровня: поровну правила и бейты из всех модулей уровня
     const all = levelElements(levelOf(lesson));
