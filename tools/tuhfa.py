@@ -9,9 +9,14 @@
 import sys, pathlib
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent / 'data'))
 import tuhfa_matn
+import re
+import tuhfa_rest
+import tajweed
 from tajweed import ayah, sura_name_ar, N
 
-SURA_RU = {1: 'аль-Фатиха', 2: 'аль-Бакара', 3: 'Аль ‘Имран', 4: 'ан-Ниса', 5: 'аль-Ма’ида', 6: 'аль-Ан‘ам', 8: 'аль-Анфаль',
+SURA_RU = {**tajweed.SURA_RU, 10: 'Йунус', 12: 'Йусуф', 16: 'ан-Нахль', 20: 'Та Ха', 23: 'аль-Му’минун', 26: 'аш-Шу‘ара', 36: 'Йа Син',
+           37: 'ас-Саффат', 38: 'Сад', 40: 'Гафир', 50: 'Каф', 58: 'аль-Муджадиля', 66: 'ат-Тахрим', 68: 'аль-Калям', 69: 'аль-Хакка',
+           79: 'ан-Нази‘ат', 86: 'ат-Тарик', 91: 'аш-Шамс', 1: 'аль-Фатиха', 2: 'аль-Бакара', 3: 'Аль ‘Имран', 4: 'ан-Ниса', 5: 'аль-Ма’ида', 6: 'аль-Ан‘ам', 8: 'аль-Анфаль',
            9: 'ат-Тауба', 13: 'ар-Ра‘д', 17: 'аль-Исра', 18: 'аль-Кахф', 22: 'аль-Хадж', 24: 'ан-Нур', 27: 'ан-Намль', 56: 'аль-Ваки‘а'}
 
 RULES = {
@@ -132,43 +137,121 @@ LESSONS = [
 ]
 
 
+_MARKS = re.compile('[ً-ٰٟۖ-ۭـ]')
+_MAP = str.maketrans({'ٱ': 'ا', 'أ': 'ا', 'إ': 'ا', 'آ': 'ا', 'ى': 'ي', 'ة': 'ه'})
+
+
+def _norm(t):
+    return _MARKS.sub('', t.translate(_MAP))
+
+
+def find_phrase(s, a, plain):
+    """Точный текст слов из аята по их записи без огласовок (или None)."""
+    words = ayah(s, a).split()
+    nw, pw = [_norm(w) for w in words], plain.split()
+    for i in range(len(words) - len(pw) + 1):
+        if nw[i:i + len(pw)] == pw:
+            return re.sub('[ۖ-ۜ]+$', '', ' '.join(words[i:i + len(pw)]))
+    return None
+
+
+def find_hl(exact, plain):
+    """Отрезок точного текста, буквы которого совпадают с plain (вместе со знаками после последней буквы)."""
+    base = [(i, _norm(c)) for i, c in enumerate(exact) if _norm(c)]
+    letters, want = [c for _, c in base], list(plain)
+    for k in range(len(letters) - len(want) + 1):
+        if letters[k:k + len(want)] == want:
+            end = base[k + len(want)][0] if k + len(want) < len(base) else len(exact)
+            return exact[base[k][0]:end].rstrip()
+    return None
+
+
+def _lesson(eid, errors, bayts, mid, n, L, rules, tr, chapter_of):
+    lid = f'{mid}-l{n}'
+    a, b = L['bayts']
+    matn, bayt_items = [], []
+    for k in range(a, b + 1):
+        ch, page, sadr, ajuz = bayts[k]
+        if k not in tr:
+            errors.append(f'{lid}: нет перевода бейта {k}')
+        matn.append({'n': k, 'sadr': sadr, 'ajuz': ajuz, 'tr': tr.get(k, ''), 'page': page})
+        bayt_items.append({'id': f'tuhfa-b{k}', 'ar': sadr, 'sadr': sadr, 'ajuz': ajuz, 'n': k, 'tr': tr.get(k, ''),
+                           'group': 'матн', 'label': f'бейт {k}', 'kind': 'bayt'})
+    items, seen = [], set()
+    for it in L['items']:
+        if isinstance(it, dict):
+            s, aa, rule = it['s'], it['a'], it['rule']
+            phrase = find_phrase(s, aa, it['plain'])
+            if not phrase:
+                errors.append(f"{lid}: слов «{it['plain']}» нет в аяте {s}:{aa}: {ayah(s, aa)[:120]}"); continue
+            hl = find_hl(phrase, it['hl'])
+            if not hl:
+                errors.append(f"{lid}: выделение «{it['hl']}» не найдено в «{phrase}»"); continue
+            key = f'{lid}:{s}:{aa}:{phrase}:{rule}:{hl}'
+        else:
+            phrase, s, aa, rule, hl = it
+            phrase, hl = N(phrase), N(hl)
+            key = f'{lid}:{s}:{aa}:{phrase}:{rule}'
+        text = ayah(s, aa)
+        if phrase not in text:
+            errors.append(f'{lid}: «{phrase}» нет в аяте {s}:{aa}'); continue
+        if hl not in phrase:
+            errors.append(f'{lid}: выделение «{hl}» не найдено в «{phrase}»')
+        if rule not in L['rules']:
+            errors.append(f'{lid}: правило {rule} не перечислено в уроке')
+        if s not in SURA_RU:
+            errors.append(f'{lid}: нет русского названия суры {s}')
+        if key in seen:
+            errors.append(f'{lid}: повтор примера {key}')
+        seen.add(key)
+        items.append({'id': eid('t', key), 'ar': phrase, 'hl': hl, 'rule': rule, 'group': rules[rule], 'label': rules[rule],
+                      'kind': 'rule', 'quran': {'sura': SURA_RU.get(s, sura_name_ar(s)), 'number': s, 'ayah': aa}, 'ayah_text': text})
+    for r in L['rules']:
+        if not any(i['rule'] == r for i in items):
+            errors.append(f'{lid}: нет примеров на правило {r}')
+    out = {'id': lid, 'title': L['title'], 'kind': 'lesson', 'page': f'бейты {a}–{b}' if a != b else f'бейт {a}', 'pass': 80,
+           'text': L['text'], 'matn': matn, 'words': [{'ar': x, 'ru': y} for x, y in L['words']],
+           'sections': [{'h': t, 'p': p} for t, p in L['sections']], 'mistakes': L['mistakes'], 'notes': L['notes'], 'items': items + bayt_items}
+    if L['rules']:
+        out['rules'] = [{'key': r, 'name': rules[r]} for r in L['rules']]
+    return out
+
+
 def build(eid):
     errors = []
     bayts = {i + 1: b for i, b in enumerate(tuhfa_matn.BAYTS)}
-    lessons = []
-    for n, L in enumerate(LESSONS):
-        lid = f't2m1-l{n}'
-        a, b = L['bayts']
-        matn, bayt_items = [], []
-        for k in range(a, b + 1):
-            ch, page, sadr, ajuz = bayts[k]
-            if ch != 'nun_sakina':
-                errors.append(f'{lid}: бейт {k} не из главы нуна')
-            if k not in TR:
-                errors.append(f'{lid}: нет перевода бейта {k}')
-            matn.append({'n': k, 'sadr': sadr, 'ajuz': ajuz, 'tr': TR.get(k, ''), 'page': page})
-            bayt_items.append({'id': f'tuhfa-b{k}', 'ar': sadr, 'sadr': sadr, 'ajuz': ajuz, 'n': k, 'tr': TR.get(k, ''),
-                               'group': 'матн', 'label': f'бейт {k}', 'kind': 'bayt'})
-        items = []
-        for phrase, s, aa, rule, hl in L['items']:
-            phrase, hl = N(phrase), N(hl)
-            text = ayah(s, aa)
-            if phrase not in text:
-                errors.append(f'{lid}: «{phrase}» нет в аяте {s}:{aa}'); continue
-            if hl not in phrase:
-                errors.append(f'{lid}: выделение «{hl}» не найдено в «{phrase}»')
-            if rule not in L['rules']:
-                errors.append(f'{lid}: правило {rule} не перечислено в уроке')
-            items.append({'id': eid('t', f'{lid}:{s}:{aa}:{phrase}:{rule}'), 'ar': phrase, 'hl': hl, 'rule': rule, 'group': RULES[rule], 'label': RULES[rule],
-                          'kind': 'rule', 'quran': {'sura': SURA_RU.get(s, sura_name_ar(s)), 'number': s, 'ayah': aa}, 'ayah_text': text})
-        lessons.append({'id': lid, 'title': L['title'], 'kind': 'lesson', 'page': f'бейты {a}–{b}', 'pass': 80,
-                        'text': L['text'], 'matn': matn, 'words': [{'ar': x, 'ru': y} for x, y in L['words']],
-                        'sections': [{'h': t, 'p': p} for t, p in L['sections']], 'mistakes': L['mistakes'], 'notes': L['notes'],
-                        'rules': [{'key': r, 'name': RULES[r]} for r in L['rules']], 'items': items + bayt_items})
-    lessons.append({'id': 't2m1-test', 'title': 'Тест модуля «Нун с сукуном и танвин»', 'kind': 'review', 'page': 'бейты 6–16', 'pass': 80,
-                    'matnAll': True,
-                    'text': ['Итоговый тест модуля: правила нуна сакина и танвина и бейты 6–16. Перед тестом повторите бейты по памяти.'],
-                    'items': []})
-    module = {'id': 't2m1', 'level': 2, 'status': 'draft', 'title': 'Модуль 1. Нун с сукуном и танвин',
-              'source': '«Тухфат аль-Атфаль», бейты 6–16', 'lessons': lessons}
-    return [module], errors
+    rules = {**RULES, **tuhfa_rest.RULES}
+    tr = {**TR, **tuhfa_rest.TR}
+    for k in bayts:
+        if k not in tr:
+            errors.append(f'нет перевода бейта {k}')
+    mods = {m['id']: m for m in tuhfa_rest.MODULES}
+    mods['t2m1'] = {'id': 't2m1', 'title': 'Модуль 2. Нун с сукуном и танвин', 'range': (6, 16),
+                    'test': 'Тест модуля «Нун с сукуном и танвин»', 'lessons': LESSONS}
+    covered, modules = [], []
+    for mid in ['t2m0', 't2m1', 't2m2', 't2m3', 't2m4', 't2m5', 't2m6', 't2m7', 't2m8']:
+        M = mods[mid]
+        lessons = [_lesson(eid, errors, bayts, mid, n, L, rules, tr, None) for n, L in enumerate(M['lessons'])]
+        for L in M['lessons']:
+            covered += list(range(L['bayts'][0], L['bayts'][1] + 1))
+        a, b = M['range']
+        if M['test']:
+            lessons.append({'id': f'{mid}-test', 'title': M['test'], 'kind': 'review', 'page': f'бейты {a}–{b}', 'pass': 80, 'matnAll': True,
+                            'text': [f'Итоговый тест модуля: правила и бейты {a}–{b}. Перед тестом повторите бейты по памяти.'], 'items': []})
+        modules.append({'id': mid, 'level': 2, 'status': 'draft', 'title': M['title'],
+                        'source': f'«Тухфат аль-Атфаль», бейты {a}–{b}', 'lessons': lessons})
+    if covered != list(range(1, 62)):
+        errors.append(f'бейты покрыты не по порядку или не все: {covered}')
+    # экзамен уровня
+    E = tuhfa_rest.EXAM
+    first = {}
+    for i, (ch, *_r) in enumerate(tuhfa_matn.BAYTS, 1):
+        first.setdefault(ch, [i, i])[1] = i
+    recite = [{'id': f'tuhfa-ch-{key}', 'ar': ar_t, 'label': f'наизусть: {ru} (' + (f'бейты {first[key][0]}–{first[key][1]}' if first[key][0] != first[key][1] else f'бейт {first[key][0]}') + ')'} for key, ar_t, ru in tuhfa_matn.CHAPTERS]
+    s = E['sura']
+    n_ay = len(tajweed._Q[s - 1]['verses'])
+    modules[-1]['lessons'].append({'id': 't2-exam', 'title': E['title'], 'kind': 'review', 'exam': True, 'page': 'бейты 1–61', 'pass': 85,
+                                   'text': E['text'], 'items': [], 'recite': recite,
+                                   'examRead': {'id': 'tuhfa-exam-read', 'sura': s, 'name_ru': SURA_RU[s], 'name_ar': sura_name_ar(s),
+                                                'label': f'экзамен: чтение суры {SURA_RU[s]}', 'ayat': [{'n': a, 'ar': ayah(s, a)} for a in range(1, n_ay + 1)]}})
+    return modules, errors

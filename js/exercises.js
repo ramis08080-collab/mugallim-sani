@@ -1,7 +1,7 @@
 // Генерация и показ упражнений. Сложность растёт: 2 варианта → 4 варианта → соединение → две записи → чтение.
 import { h, ar, arHl, shuffle, toast } from './ui.js';
 import { hasAudio, isSynth, play, stop, settings, startRecording, playBlob } from './audio.js';
-import { lessonElements, knownUpTo, quranRef, course, el, lessonRules } from './content.js';
+import { lessonElements, knownUpTo, quranRef, course, el, lessonRules, levelElements, levelOf } from './content.js';
 import { recordAnswer } from './store.js';
 import { PER_GROUP_QUESTIONS } from './config.js';
 import { sendSubmission } from './submit.js';
@@ -73,7 +73,7 @@ function chooseSpec(target, pool, nOptions) {
 
 export function buildPractice(lesson) {
   const pool = knownUpTo(lesson.id);
-  const fresh = lesson.kind === 'review' ? moduleElementsOf(lesson).filter((e) => e.kind !== 'name') : lessonElements(lesson);
+  const fresh = lesson.exam ? shuffle(levelElements(levelOf(lesson))) : lesson.kind === 'review' ? moduleElementsOf(lesson).filter((e) => e.kind !== 'name') : lessonElements(lesson);
   const specs = [];
   // не больше 10 заданий каждого вида, чтобы занятие укладывалось в 10–15 минут
   const letters = fresh.filter((e) => e.kind === 'letter');
@@ -104,6 +104,12 @@ export function buildPractice(lesson) {
 // Тест урока: по PER_GROUP_QUESTIONS вопросов на каждую новую букву / огласовку, плюс сочетания
 export function buildTest(lesson) {
   const pool = knownUpTo(lesson.id);
+  if (lesson.exam) {
+    // экзамен уровня: поровну правила и бейты из всех модулей уровня
+    const all = levelElements(levelOf(lesson));
+    const pick = (kind, n) => shuffle(all.filter((e) => e.kind === kind)).slice(0, n).map((e) => chooseSpec(e, pool, 4)).filter(Boolean);
+    return { questions: shuffle([...pick('rule', 20), ...pick('bayt', 10)]), gated: [] };
+  }
   if (lesson.kind !== 'lesson') return buildMixedTest(moduleElementsOf(lesson).filter((e) => e.kind !== 'name'), pool, lesson.kind === 'intro' ? 15 : 14);
   const fresh = lessonElements(lesson);
   const groups = [...new Set(fresh.map((e) => e.group))];

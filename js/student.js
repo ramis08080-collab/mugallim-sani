@@ -138,7 +138,7 @@ export function viewLesson(root, lessonId, tab = 'learn') {
   startLesson(lesson.id);
   if (lesson.kind === 'sura') return renderSuraLesson(root, lesson, st);
   const practiced = localStorage.getItem(`ms:${session.user.id}:practiced:${lesson.id}`) === '1' || state.progress[lesson.id]?.status === 'passed';
-  root.append(h('div.spread', h('h1', lesson.title), h('div.row', lesson.page ? h('span.badge.grey', (lesson.matn || lesson.matnAll ? 'матн, ' : 'книга, ') + lesson.page) : null, h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
+  root.append(h('div.spread', h('h1', lesson.title), h('div.row', lesson.page ? h('span.badge.grey', (lesson.matn || lesson.matnAll || lesson.exam ? 'матн, ' : 'книга, ') + lesson.page) : null, h('span.badge.' + (STATUS[st][1] || 'x'), STATUS[st][0]))));
   const tabs = h('div.tabs');
   const tabList = lesson.kind === 'intro' ? [['learn', '1. Вступление'], ['test', 'Входной тест']] : [['learn', '1. Изучение'], ['practice', '2. Упражнения'], ['test', '3. Тест']];
   for (const [id, label] of tabList) tabs.append(h('a', { href: `#/lesson/${lesson.id}/${id}`, class: tab === id ? 'active' : '' }, label));
@@ -209,9 +209,24 @@ function renderMatn(body, lesson) {
   if (isStaff() && lesson.notes?.length) body.append(h('div.card', { style: 'border-color:#c9a227;background:#fffbea' }, h('b', '⚠ Для преподавателя (ученики этого не видят)'), h('ul', lesson.notes.map((x) => h('li', x)))));
 }
 
+function renderExam(body, lesson) {
+  body.append(h('h2', 'Часть 1. Тест'), h('div.card.row', h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'Разминка перед тестом →'), h('span.muted.small', 'Тест откроется после разминки.')));
+  body.append(h('h2', 'Часть 2. Матн наизусть'), h('p.muted.small', 'Не подглядывая в текст, запишите каждую главу и отправьте преподавателю. Можно записывать главы в разные дни.'));
+  for (const r of lesson.recite || []) body.append(h('div.card', h('div.spread', h('b', r.label), h('span.ar', { lang: 'ar', style: 'font-size:22px' }, r.ar)), recorderWidget(el(r.id), lesson)));
+  const q = lesson.examRead;
+  if (q) {
+    const ay = h('div.ayat', { lang: 'ar' });
+    for (const a of q.ayat) ay.append(a.ar, ' ', h('span.num', String(a.n)), ' ');
+    body.append(h('h2', 'Часть 3. Чтение Корана'), h('div.sura', h('h3', { lang: 'ar', class: 'ar', style: 'font-size:30px' }, q.name_ar),
+      h('p.muted.small', { style: 'text-align:center;margin:0' }, `сура ${q.name_ru} (${q.sura})`), ay, recorderWidget(el(q.id), lesson)),
+      h('p.muted.small', 'Текст Корана — мединский мусхаф (проект quran-json, источник quranenc.com, CC BY-SA 4.0).'));
+  }
+}
+
 function renderLearn(body, lesson) {
   body.append(h('div.card.stack', (lesson.text || []).map((p) => h('p', { style: 'margin:0' }, p))));
   if (lesson.matn) renderMatn(body, lesson);
+  if (lesson.exam) return renderExam(body, lesson);
   if (lesson.matnAll) {
     const m = course.data.modules.find((x) => x.id === lesson.module);
     body.append(h('h2', 'Все бейты модуля'), h('div.card.stack', m.lessons.flatMap((l) => l.matn || []).map(baytBlock)));
@@ -251,8 +266,8 @@ function renderLearn(body, lesson) {
       body.append(h('h2', r.name), h('div.grid', { style: 'grid-template-columns:repeat(auto-fill,minmax(180px,1fr))' }, list.map((e) => ruleTile(e, false))));
     }
     body.append(h('p.muted.small', 'Красным выделено место, где действует правило. Под каждым примером — сура и аят. Текст — мединский мусхаф (проект quran-json, источник quranenc.com), примеры сверены с библиотекой «Шамиля».'));
-  } else if (items.length) {
-    const syl = items.filter((e) => e.kind !== 'word'), words = items.filter((e) => e.kind === 'word');
+  } else if (items.some((e) => e.kind !== 'bayt')) {
+    const syl = items.filter((e) => e.kind !== 'word' && e.kind !== 'bayt'), words = items.filter((e) => e.kind === 'word');
     if (syl.length) body.append(h('h2', 'Слоги'), h('p.muted.small', 'Нажмите на элемент, чтобы услышать чтеца. Повторите вслух после него.'), h('div.grid', syl.map((e) => tile(e, settings.translit))));
     if (words.length) body.append(h('h2', 'Слова для чтения'), h('div.grid', words.map((e) => tile(e, settings.translit))));
   }
@@ -315,7 +330,7 @@ function renderTest(body, lesson, root) {
     card.append(tbl);
     if (passed) {
       const nx = nextLesson(lesson.id);
-      card.append(h('p.feedback.ok', lesson.kind === 'review' ? 'Модуль освоен на слух и по узнаванию. Чтение подтверждает преподаватель по вашим записям.' : 'Следующий урок открыт.'));
+      card.append(h('p.feedback.ok', lesson.exam ? 'Тест уровня сдан. Уровень считается пройденным после зачёта преподавателя по матну наизусть и чтению Корана. Это не иджаза.' : lesson.kind === 'review' ? 'Модуль освоен на слух и по узнаванию. Чтение подтверждает преподаватель по вашим записям.' : 'Следующий урок открыт.'));
       if (wrongIds.length) card.append(h('p.small.muted', 'Ошибки попадут в повторение.'));
       card.append(h('div.row', nx ? h('a.btn', { href: `#/lesson/${nx.id}` }, 'Следующий урок →') : h('a.btn', { href: '#/' }, 'На главную'), h('a.btn.secondary', { href: '#/' }, 'К урокам')));
     } else {
