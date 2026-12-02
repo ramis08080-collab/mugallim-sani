@@ -1,5 +1,7 @@
 // Учебный материал хранится данными в content/course.json.
 // Новый модуль добавляется в этот файл без изменения кода.
+import { translateCourse } from './i18n.js';
+
 export const course = { data: null, lessons: [], elements: new Map(), lessonById: new Map() };
 
 export async function loadCourse() {
@@ -7,9 +9,16 @@ export async function loadCourse() {
   const data = res && res.ok ? await res.json() : JSON.parse(localStorage.getItem('ms:course') || 'null');
   if (!data) throw new Error('Не удалось загрузить учебный материал');
   localStorage.setItem('ms:course', JSON.stringify(data));
+  course.source = data;
   course.full = data;
   index({ ...data, modules: data.modules.filter((m) => m.status !== 'draft') });
   return course;
+}
+
+// Подставить перевод (или вернуть русский текст, если map пуст)
+export function applyLanguage(map, staff) {
+  course.full = translateCourse(course.source, map);
+  applyVisibility(staff);
 }
 
 // Черновые модули (status: 'draft') видят только преподаватели — до проверки материала.

@@ -186,3 +186,4 @@ ul.steps li.done::after { content: '✓'; position: absolute; left: 4px; top: 5p
 .wd.some { background: #dcebe5; color: var(--ink); }
 .wd.done { background: #e9b949; color: #3b2f00; font-weight: 600; }
 .wd.today { outline: 2px solid var(--brand, #2f6f5e); }
+.badge.gold { background: #f6e3a1; color: #5b4500; margin-left: 6px; }

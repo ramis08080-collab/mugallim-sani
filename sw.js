@@ -1,5 +1,5 @@
 // Офлайн: оболочка приложения и учебный материал кэшируются; записи чтеца — по мере прослушивания.
-const VERSION = 'v11';
+const VERSION = 'v12';
 const SHELL = `shell-${VERSION}`;
 const AUDIO = 'audio-v1';
 const FILES = [
@@ -8,7 +8,7 @@ const FILES = [
   'fonts/inter-cyrillic-400-normal.woff2', 'fonts/inter-cyrillic-600-normal.woff2', 'fonts/inter-cyrillic-700-normal.woff2',
   'fonts/inter-latin-400-normal.woff2', 'fonts/inter-latin-600-normal.woff2', 'fonts/inter-latin-700-normal.woff2', 'manifest.webmanifest', 'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
   'content/course.json', 'js/vendor/supabase.js',
-  'js/app.js', 'js/config.js', 'js/db.js', 'js/content.js', 'js/store.js', 'js/audio.js', 'js/ui.js', 'js/exercises.js', 'js/day.js', 'js/submit.js', 'js/student.js', 'js/teacher.js',
+  'js/app.js', 'js/config.js', 'js/db.js', 'js/content.js', 'js/store.js', 'js/audio.js', 'js/ui.js', 'js/exercises.js', 'js/day.js', 'js/extra.js', 'js/i18n.js', 'js/submit.js', 'js/student.js', 'js/teacher.js',
 ];
 
 self.addEventListener('install', (e) => {

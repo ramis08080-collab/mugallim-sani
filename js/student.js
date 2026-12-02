@@ -3,6 +3,8 @@ import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements, levelOf } from './content.js';
 import { normLevel, today, neededSteps, stepsDone } from './day.js';
 import { NORMS } from './config.js';
+import { homeExtras } from './extra.js';
+import { currentLang, setLang } from './i18n.js';
 import { state, saveState, syncNorm, streak, dayKey, dueNow, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, markDone, testStart, testSubmit, startLesson, isMastered, syncFromServer } from './store.js';
 import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
 import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
@@ -86,6 +88,7 @@ export async function viewHome(root) {
     h('div.stat', h('span.muted.small', 'Пройдено уроков'), h('b', `${passed} из ${lessons.length}`))));
 
   root.append(normCard(root));
+  const extras = h('div'); root.append(extras); homeExtras(extras);
 
   if (current) root.append(h('div.card.spread', h('div', h('span.badge', 'Рекомендуем'), h('h3', { style: 'margin:6px 0 2px' }, current.title),
     h('span.muted.small', `освоено ${masteryPercent(lessonElements(current))}% элементов урока`)),
@@ -111,7 +114,7 @@ export async function viewHome(root) {
       const [txt, cls] = STATUS[st];
       const p = state.progress[l.id];
       ul.append(h('li', { class: st === 'locked' ? 'locked' : '' },
-        h('div', st === 'locked' ? h('span', l.title) : h('a', { href: `#/lesson/${l.id}` }, l.title), p?.best ? h('span.muted.small', ` · лучший тест ${p.best}%`) : null, p?.note ? h('span.muted.small', ` · ${p.note}`) : null),
+        h('div', st === 'locked' ? h('span', l.title) : h('a', { href: `#/lesson/${l.id}` }, l.title), p?.best ? h('span.muted.small', ` · лучший тест ${p.best}%`) : null, (p?.golden || (p?.status === 'passed' && p.best >= 90)) ? h('span.badge.gold', '⭐ золотой') : null, p?.returned ? h('span.badge.warn', 'возвращён на повторение') : null, p?.note ? h('span.muted.small', ` · ${p.note}`) : null),
         h('span.badge' + (cls ? '.' + cls : ''), txt)));
     }
     card.append(ul);
@@ -443,6 +446,7 @@ function renderTest(body, lesson, root) {
     const card = h('div.card.stack', h('h2', passed ? 'Тест пройден' : 'Тест пока не пройден'), h('p', `Результат: ${okCount} из ${res.length} (${score}%).`),
       server.too_fast ? h('p.feedback.bad', 'Ответы даны слишком быстро — такой результат не засчитывается. Читайте вопросы внимательно.') : null,
       passed && score >= 90 && lesson.kind !== 'entry' ? h('p', h('span.badge.gold', '⭐ золотой урок'), ' результат от 90 % без подсказок') : null,
+      passed && score < 90 && lesson.kind !== 'entry' ? h('p.muted.small', 'Урок засчитан. Пересдайте тест на 90 % и выше — он станет золотым.') : null,
       server.xp ? h('p.muted.small', `Очки: +${server.xp}`) : null);
     const tbl = h('table.tbl', h('tr', h('th', 'Тема'), h('th', 'Верно'), h('th', '')));
     for (const [g, v] of Object.entries(byGroup)) tbl.append(h('tr', h('td', g), h('td', `${v.ok} из ${v.n}`), h('td', failedGroups.includes(g) ? h('span.badge.bad', 'нужно повторить') : v.ok === v.n ? h('span.badge.ok', 'отлично') : '')));
@@ -533,6 +537,19 @@ export async function viewSettings(root) {
   const tr = h('input', { type: 'checkbox', style: 'width:auto', checked: settings.translit, onchange: (e) => (settings.translit = e.target.checked) });
   root.append(h('div.card', h('h3', 'Обучение'), h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, tr, 'Показывать русскую транслитерацию под слогами'),
     h('p.muted.small', 'По умолчанию выключено, чтобы ученик читал по арабским буквам, а не по русским.')));
+
+  const { data: langs } = await sb.from('languages').select('code,name,enabled').order('sort');
+  const avail = (langs || []).filter((l) => l.enabled || isStaff());
+  if (avail.length) {
+    const sel = h('select', h('option', { value: 'ru' }, 'Русский'), avail.map((l) => h('option', { value: l.code, selected: currentLang() === l.code }, l.name + (l.enabled ? '' : ' (не опубликован)'))));
+    sel.onchange = async () => {
+      const v = sel.value;
+      const { error } = await sb.from('profiles').update({ lang: v }).eq('id', session.user.id);
+      if (error) return toast(error.message);
+      setLang(v); localStorage.removeItem('ms:profile:' + session.user.id); location.reload();
+    };
+    root.append(h('div.card', h('h3', 'Язык объяснений'), sel, h('p.muted.small', 'Переводятся объяснения и подписи. Арабский текст — аяты, бейты, примеры — остаётся как есть. Чего в переводе ещё нет, показывается по-русски.')));
+  }
 
   const code = h('input', { placeholder: 'Код группы, например A1B2C3' });
   const groups = h('div');

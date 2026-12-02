@@ -1,6 +1,8 @@
 import { viewDay } from './day.js';
+import { viewQuick } from './extra.js';
+import { currentLang, setLang, loadTranslations } from './i18n.js';
 import { sb, session, loadSession, isStaff, isAdmin } from './db.js';
-import { loadCourse, applyVisibility } from './content.js';
+import { loadCourse, applyVisibility, applyLanguage } from './content.js';
 import { loadLocal, syncFromServer, flush } from './store.js';
 import { loadAudioIndex, stop } from './audio.js';
 import { h } from './ui.js';
@@ -35,6 +37,8 @@ async function route() {
       case 'login': location.hash = '#/'; return;
       case 'lesson': return viewLesson(app, a, b || 'learn');
       case 'day': return viewDay(app);
+      case 'quick': return await viewQuick(app, 'quick');
+      case 'train': return await viewQuick(app, 'train');
       case 'review': return viewReview(app, a);
       case 'history': return viewHistory(app);
       case 'my': return await viewMySubmissions(app);
@@ -51,6 +55,14 @@ async function route() {
   }
 }
 
+// Язык объяснений берётся из профиля; арабский текст не переводится.
+async function useLanguage() {
+  if (!session.user) return;
+  if (session.profile?.lang) setLang(session.profile.lang);
+  if (currentLang() === 'ru') return;
+  applyLanguage(await loadTranslations(), isStaff());
+}
+
 async function start() {
   try {
     await loadCourse();
@@ -60,6 +72,7 @@ async function start() {
   }
   await loadSession();
   applyVisibility(isStaff());
+  await useLanguage();
   loadLocal();
   await loadAudioIndex();
   sb.auth.onAuthStateChange(async (event) => {
@@ -68,6 +81,7 @@ async function start() {
       const was = session.user?.id;
       await loadSession();
       applyVisibility(isStaff());
+      await useLanguage();
       if (was !== session.user?.id) { loadLocal(); await loadAudioIndex(); syncFromServer().catch(() => {}); route(); }
     }
     if (event === 'USER_UPDATED') recovery = false;

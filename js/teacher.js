@@ -3,12 +3,13 @@ import { sb, session, isAdmin } from './db.js';
 import { course, el, courseElements, lessonElements } from './content.js';
 import { audio, loadAudioIndex, publicUrl, play } from './audio.js';
 import { SUPABASE_URL } from './config.js';
+import { courseStrings } from './i18n.js';
 import { ERROR_TYPES, AUDIO_BUCKET, SUBMISSIONS_BUCKET } from './config.js';
 
 const MASTERED = (m) => m.correct_count >= 3 && m.streak >= 2;
 
 function tabs(active) {
-  const list = [['groups', 'Группы и ученики'], ['audio', 'Записи чтеца']];
+  const list = [['groups', 'Группы и ученики'], ['audio', 'Записи чтеца'], ['langs', 'Языки']];
   if (isAdmin()) list.push(['roles', 'Роли']);
   return h('div.tabs', list.map(([id, label]) => h('a', { href: `#/teacher/${id}`, class: id === active ? 'active' : '' }, label)));
 }
@@ -21,6 +22,7 @@ export async function viewTeacher(root, tab = 'groups', arg) {
   if (tab === 'student') return studentView(body, arg);
   if (tab === 'reviews') return reviewsView(body);
   if (tab === 'audio') return audioView(body);
+  if (tab === 'langs') return langsView(body);
   if (tab === 'roles' && isAdmin()) return rolesView(body);
 }
 
@@ -49,15 +51,28 @@ async function groupView(body, groupId) {
   if (!members?.length) return body.append(h('div.card', 'В группе пока нет учеников.'));
   const ids = members.map((m) => m.student_id);
   const since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
-  const [prog, mast, subs, last, days] = await Promise.all([
-    sb.from('lesson_progress').select('user_id,lesson_id,status,best_score').in('user_id', ids),
+  if (g.teacher_id === session.user.id) {
+    const cb = h('input', { type: 'checkbox', style: 'width:auto', checked: !!g.board_enabled, onchange: async (e) => {
+      const { error } = await sb.from('groups').update({ board_enabled: e.target.checked }).eq('id', groupId);
+      toast(error ? error.message : e.target.checked ? 'Рейтинг включён: ученики видят очки друг друга' : 'Рейтинг выключен');
+    } });
+    body.append(h('div.card', h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, cb, 'Показывать ученикам рейтинг группы по очкам'),
+      h('p.muted.small', 'По умолчанию выключено: каждый видит только свои очки и серию дней. Включайте, если группе это помогает, а не мешает.')));
+  }
+  const d14 = new Date(Date.now() - 14 * 864e5).toISOString();
+  const [prog, mast, subs, last, days, tests, selfs, board] = await Promise.all([
+    sb.from('lesson_progress').select('user_id,lesson_id,status,best_score,golden_at,returned_at').in('user_id', ids),
     sb.from('mastery').select('user_id,correct_count,streak').in('user_id', ids),
     sb.from('submissions').select('student_id,status').in('student_id', ids).eq('status', 'pending'),
     sb.from('attempts').select('user_id,created_at').in('user_id', ids).order('created_at', { ascending: false }).limit(1000),
     sb.from('daily_log').select('user_id,day,done,norm').in('user_id', ids).gte('day', since),
+    sb.from('test_sessions').select('user_id,lesson_id,passed,too_fast,score,submitted_at').in('user_id', ids).gte('started_at', d14).not('submitted_at', 'is', null).limit(2000),
+    sb.from('attempts').select('user_id,exercise_type').in('user_id', ids).like('exercise_type', 'self-%').gte('created_at', d14).limit(3000),
+    sb.rpc('group_board', { p_group: groupId, p_period: 'week' }),
   ]);
+  const xpOf = Object.fromEntries((board.data || []).map((r) => [r.student_id, r.xp]));
   const total = courseElements().length;
-  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'Норма за 7 дней'), h('th', 'Последнее занятие'), h('th', '')));
+  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'Норма за 7 дней'), h('th', 'Очки за неделю'), h('th', 'Последнее занятие'), h('th', 'На что обратить внимание'), h('th', '')));
   for (const m of members) {
     const id = m.student_id;
     const passed = (prog.data || []).filter((p) => p.user_id === id && p.status === 'passed').length;
@@ -65,9 +80,13 @@ async function groupView(body, groupId) {
     const pct = Math.round((mastered / total) * 100);
     const pending = (subs.data || []).filter((s) => s.student_id === id).length;
     const lastAt = (last.data || []).find((a) => a.user_id === id)?.created_at;
-    tbl.append(h('tr', h('td', m.profiles?.full_name || 'без имени'), h('td', `${passed} из ${course.lessons.length}`), h('td', { style: 'min-width:110px' }, progressBar(pct), h('span.small', pct + '%')),
+    const gold = (prog.data || []).filter((p) => p.user_id === id && p.golden_at).length;
+    const sig = signals({ lastAt, joined: m.joined_at, tests: (tests.data || []).filter((t) => t.user_id === id && !['quick', 'train'].includes(t.lesson_id)), selfs: (selfs.data || []).filter((a) => a.user_id === id) });
+    tbl.append(h('tr', h('td', m.profiles?.full_name || 'без имени'), h('td', `${passed} из ${course.lessons.length}`, gold ? h('div.small.muted', `⭐ золотых: ${gold}`) : null), h('td', { style: 'min-width:110px' }, progressBar(pct), h('span.small', pct + '%')),
       h('td', (() => { const d = (days.data || []).filter((x) => x.user_id === id); const n = d.filter((x) => x.done).length; return d.length ? h('span.badge' + (n >= 5 ? '.ok' : n ? '' : '.grey'), `${n} из 7`) : h('span.muted', '—'); })()),
+      h('td', String(xpOf[id] ?? 0)),
       h('td.small', lastAt ? fmtDate(lastAt) : '—'),
+      h('td.small', sig.length ? sig.map((s) => h('div', h('span.badge.warn', s))) : h('span.muted', '—')),
       h('td', h('a.btn.sm.secondary', { href: `#/teacher/student/${id}` }, 'Подробно'),
         g.teacher_id === session.user.id ? h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
           if (!confirm('Убрать ученика из группы? Его прогресс сохранится.')) return;
@@ -75,7 +94,21 @@ async function groupView(body, groupId) {
           viewTeacher(document.querySelector('#app'), 'groups', groupId);
         } }, 'Убрать') : null)));
   }
-  body.append(h('div.card', { style: 'overflow-x:auto' }, tbl));
+  body.append(h('div.card', { style: 'overflow-x:auto' }, tbl),
+    h('p.muted.small', 'Сигналы считаются за последние 14 дней. Это подсказка, на кого посмотреть, а не оценка ученика.'));
+}
+
+// Сигналы преподавателю: кого стоит открыть и посмотреть подробно
+function signals({ lastAt, joined, tests, selfs }) {
+  const out = [];
+  const idle = Math.floor((Date.now() - Date.parse(lastAt || joined || Date.now())) / 864e5);
+  if (idle >= 7) out.push(lastAt ? `не занимался ${idle} дн.` : 'ещё не начинал');
+  const failed = tests.filter((t) => !t.passed && !t.too_fast).length, fast = tests.filter((t) => t.too_fast).length;
+  if (failed >= 3) out.push(`не сдал тестов: ${failed}`);
+  if (fast) out.push(`отвечал наугад: ${fast}`);
+  const ok = selfs.filter((a) => a.exercise_type === 'self-ok').length;
+  if (selfs.length >= 10 && ok / selfs.length >= 0.85 && failed >= 2) out.push('самооценка выше тестов');
+  return out;
 }
 
 async function studentView(body, id) {
@@ -90,8 +123,20 @@ async function studentView(body, id) {
   if (!p) return body.append(h('p', 'Нет доступа к этому ученику.'));
   body.append(h('h2', p.full_name || 'Ученик'));
   const pmap = Object.fromEntries((prog.data || []).map((r) => [r.lesson_id, r]));
+  const mods = course.data.modules.filter((m) => m.lessons.some((l) => pmap[l.id]?.status === 'passed'));
+  if (mods.length) {
+    const sel = h('select', mods.map((m) => h('option', { value: m.id }, m.title)));
+    body.append(h('div.card', h('h3', 'Вернуть на повторение'), h('p.muted.small', 'Пройденные уроки модуля снова станут «начатыми»: ученик увидит пометку и должен будет пересдать тесты. Выученные элементы и очки не пропадают. Используйте, когда тесты сданы, а в чтении или в правилах остались пробелы.'),
+      h('div.field-inline', sel, h('button.btn.secondary', { type: 'button', onclick: async () => {
+        const m = course.data.modules.find((x) => x.id === sel.value);
+        if (!confirm(`Вернуть на повторение модуль «${m.title}»?`)) return;
+        const { data, error } = await sb.rpc('return_lessons', { p_student: id, p_lessons: m.lessons.map((l) => l.id) });
+        if (error) return toast(error.message);
+        toast(`Возвращено уроков: ${data}`); viewTeacher(document.querySelector('#app'), 'student', id);
+      } }, 'Вернуть'))));
+  }
   body.append(h('div.card', h('h3', 'Уроки'), h('table.tbl', h('tr', h('th', 'Урок'), h('th', 'Статус'), h('th', 'Лучший тест')),
-    course.lessons.map((l) => { const r = pmap[l.id]; return h('tr', h('td', l.title), h('td', r ? (r.status === 'passed' ? h('span.badge.ok', 'пройден') : h('span.badge', 'начат')) : h('span.badge.grey', '—')), h('td', r?.best_score ? r.best_score + '%' : '')); }))));
+    course.lessons.map((l) => { const r = pmap[l.id]; return h('tr', h('td', l.title), h('td', r ? (r.status === 'passed' ? h('span.badge.ok', 'пройден') : r.returned_at ? h('span.badge.warn', 'возвращён на повторение') : h('span.badge', 'начат')) : h('span.badge.grey', '—')), h('td', r?.best_score ? r.best_score + '%' + (r.golden_at ? ' ⭐' : '') : '')); }))));
   // слабые места: элементы с наибольшим числом ошибок
   const weak = (mast.data || []).filter((r) => r.wrong_count > 0 && el(r.element_id)).sort((a, b) => b.wrong_count - a.wrong_count).slice(0, 12);
   body.append(h('div.card', h('h3', 'Слабые места'), weak.length ? h('table.tbl', h('tr', h('th', 'Элемент'), h('th', 'Что это'), h('th', 'Урок'), h('th', 'Ошибок'), h('th', 'Верно')),
@@ -311,4 +356,64 @@ function synthPanel() {
   };
   const count = Object.values(audio.synth).filter((x) => x.enabled).length;
   return h('div.card', h('h3', 'Черновая озвучка (синтез)'), status, h('p.small', `Создано и включено: ${count}`), h('div.row', voice, btn, all));
+}
+
+// ---------- языки ----------
+async function langsView(body) {
+  const strings = courseStrings(course.source);
+  const [{ data: langs }, counts] = await Promise.all([
+    sb.from('languages').select('*').order('sort'),
+    sb.from('translations').select('lang,status').limit(20000),
+  ]);
+  body.append(h('div.card', h('h3', 'Как это устроено'),
+    h('p', `В курсе ${strings.length} русских строк, разных — ${new Set(strings.map(([, t]) => t)).size}: названия уроков, объяснения, подписи, смысловой перевод бейтов. В файле для перевода каждая строка встречается один раз. Арабский текст не переводится.`),
+    h('p.muted.small', 'Порядок работы: скачать файл → вписать перевод в поле «text» у каждой строки (поле «ru» не менять) → загрузить файл (перевод попадает в черновик и виден только преподавателям) → проверить в приложении, выбрав язык в «Настройках» → отметить проверенным → включить язык для учеников. Перевод должен делать человек, знающий язык и предмет; машинный перевод объяснений таджвида без проверки публиковать нельзя.')));
+  const code = h('input', { placeholder: 'код: kk', style: 'max-width:110px' }), name = h('input', { placeholder: 'название: Қазақша' });
+  body.append(h('div.card', h('h3', 'Добавить язык'), h('div.field-inline', code, name, h('button.btn', { type: 'button', onclick: async () => {
+    const c = code.value.trim().toLowerCase();
+    if (!/^[a-z]{2,3}$/.test(c) || !name.value.trim()) return toast('Укажите код из 2–3 латинских букв и название');
+    const { error } = await sb.from('languages').insert({ code: c, name: name.value.trim(), enabled: false, sort: (langs?.length || 0) + 1 });
+    if (error) return toast(error.message);
+    viewTeacher(document.querySelector('#app'), 'langs');
+  } }, 'Добавить'))));
+  for (const l of langs || []) {
+    const mine = (counts.data || []).filter((r) => r.lang === l.code), checked = mine.filter((r) => r.status === 'checked').length;
+    const pct = Math.round((checked / strings.length) * 100);
+    const file = h('input', { type: 'file', accept: '.json', hidden: true, onchange: async () => {
+      try {
+        const list = JSON.parse(await file.files[0].text());
+        if (!Array.isArray(list)) return toast('Это не файл перевода: ожидается список строк с полями «ru» и «text»');
+        const byRu = new Map(list.filter((x) => x?.ru && String(x.text || '').trim()).map((x) => [x.ru, String(x.text).trim()]));
+        // одинаковые русские строки получают один и тот же перевод
+        const rows = strings.filter(([, ru]) => byRu.has(ru)).map(([key, ru]) => ({ lang: l.code, key, text: byRu.get(ru), status: 'draft' }));
+        if (!rows.length) return toast('В файле нет заполненных строк');
+        for (let i = 0; i < rows.length; i += 500) { const { error } = await sb.from('translations').upsert(rows.slice(i, i + 500)); if (error) throw error; }
+        toast(`Загружено строк: ${rows.length} (черновик)`); viewTeacher(document.querySelector('#app'), 'langs');
+      } catch (e) { toast('Не удалось загрузить: ' + (e.message || e)); }
+    } });
+    const en = h('input', { type: 'checkbox', style: 'width:auto', checked: l.enabled, onchange: async (e) => {
+      if (e.target.checked && pct < 100 && !confirm(`Проверено только ${pct}% строк. Остальное ученики увидят по-русски. Включить язык?`)) { e.target.checked = false; return; }
+      const { error } = await sb.from('languages').update({ enabled: e.target.checked }).eq('code', l.code);
+      toast(error ? error.message : e.target.checked ? 'Язык доступен ученикам' : 'Язык скрыт от учеников');
+    } });
+    body.append(h('div.card.stack', h('div.spread', h('h3', { style: 'margin:0' }, `${l.name} (${l.code})`), h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, en, 'доступен ученикам')),
+      progressBar(pct), h('p.small', `Загружено: ${mine.length} из ${strings.length} · проверено: ${checked} (${pct}%)`), file,
+      h('div.row',
+        h('button.btn.sm.secondary', { type: 'button', onclick: async () => {
+          const have = {};
+          for (let from = 0; ; from += 1000) { const { data } = await sb.from('translations').select('key,text').eq('lang', l.code).range(from, from + 999); for (const r of data || []) have[r.key] = r.text; if (!data || data.length < 1000) break; }
+          const seen = new Map();
+          for (const [k, ru] of strings) if (!seen.get(ru)) seen.set(ru, have[k] || '');
+          const out = [...seen].map(([ru, text]) => ({ ru, text }));
+          const a = h('a', { href: URL.createObjectURL(new Blob([JSON.stringify(out, null, 1)], { type: 'application/json' })), download: `mugallim-sani-${l.code}.json` });
+          document.body.append(a); a.click(); a.remove();
+        } }, 'Скачать файл для перевода'),
+        h('button.btn.sm.secondary', { type: 'button', onclick: () => file.click() }, 'Загрузить перевод'),
+        mine.length > checked ? h('button.btn.sm', { type: 'button', onclick: async () => {
+          if (!confirm('Отметить все загруженные строки проверенными? Делайте это после того, как знающий язык человек просмотрел перевод в приложении.')) return;
+          const { error } = await sb.from('translations').update({ status: 'checked' }).eq('lang', l.code).eq('status', 'draft');
+          if (error) return toast(error.message);
+          viewTeacher(document.querySelector('#app'), 'langs');
+        } }, 'Отметить проверенным') : null)));
+  }
 }
