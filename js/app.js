@@ -1,3 +1,4 @@
+import { viewDay } from './day.js';
 import { sb, session, loadSession, isStaff, isAdmin } from './db.js';
 import { loadCourse, applyVisibility } from './content.js';
 import { loadLocal, syncFromServer, flush } from './store.js';
@@ -15,7 +16,7 @@ function renderNav() {
   if (!session.user) return;
   const cur = location.hash.split('/')[1] || '';
   const link = (href, label, key) => h('a', { href, class: cur === key ? 'active' : '' }, label);
-  nav.append(link('#/', 'Уроки', ''), link('#/review', 'Повторение', 'review'), link('#/history', 'История', 'history'), link('#/my', 'Мои записи', 'my'));
+  nav.append(link('#/', 'Уроки', ''), link('#/review', 'Повторение', 'review'), link('#/history', 'История', 'history'));
   if (isStaff()) nav.append(link('#/teacher/groups', 'Преподаватель', 'teacher'));
   nav.append(link('#/settings', 'Настройки', 'settings'));
 }
@@ -33,6 +34,7 @@ async function route() {
       case undefined: return await viewHome(app);
       case 'login': location.hash = '#/'; return;
       case 'lesson': return viewLesson(app, a, b || 'learn');
+      case 'day': return viewDay(app);
       case 'review': return viewReview(app, a);
       case 'history': return viewHistory(app);
       case 'my': return await viewMySubmissions(app);

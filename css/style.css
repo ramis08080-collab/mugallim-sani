@@ -167,3 +167,22 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .build-line.wrong { border-color: #c62828; background: #fdecea; }
 .tile { font-family: var(--ar); font-size: 24px; line-height: 1.6; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fafaf7; cursor: pointer; color: var(--ink); }
 .tile:hover { border-color: var(--brand, #2f6f5e); }
+
+/* Дневная норма, неделя */
+.card.norm { border-width: 2px; }
+.norm-head { display: flex; gap: 16px; align-items: center; margin: 12px 0; }
+.ring { width: 72px; height: 72px; flex: none; border-radius: 50%; border: 6px solid var(--line); display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; }
+.ring.done { border-color: #2e7d32; color: #2e7d32; }
+ul.steps { list-style: none; padding: 0; margin: 0 0 14px; }
+ul.steps li { padding: 5px 0 5px 30px; position: relative; color: var(--muted, #666); }
+ul.steps li::before { content: ''; position: absolute; left: 0; top: 7px; width: 18px; height: 18px; border-radius: 50%; border: 2px solid var(--line); }
+ul.steps li.done { color: var(--ink); }
+ul.steps li.done::before { background: #2e7d32; border-color: #2e7d32; }
+ul.steps li.done::after { content: '✓'; position: absolute; left: 4px; top: 5px; color: #fff; font-size: 13px; }
+.norm-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.norm-opts .option { text-align: left; font-size: 15px; }
+.week { display: flex; gap: 4px; margin-top: 8px; flex-wrap: wrap; }
+.wd { font-size: 12px; padding: 4px 6px; border-radius: 8px; background: #eeeee8; color: #666; min-width: 30px; text-align: center; }
+.wd.some { background: #dcebe5; color: var(--ink); }
+.wd.done { background: #e9b949; color: #3b2f00; font-weight: 600; }
+.wd.today { outline: 2px solid var(--brand, #2f6f5e); }

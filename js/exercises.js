@@ -68,7 +68,7 @@ function baytSpec(target, mode) {
   return { type: 'bayt', mode: 'gap', target, word, options: shuffle([word, ...shuffle(pool).slice(0, 3)]), answer: word, group: target.group };
 }
 
-function chooseSpec(target, pool, nOptions) {
+export function chooseSpec(target, pool, nOptions) {
   if (target.kind === 'bayt') return baytSpec(target);
   if (target.kind === 'rule') return ruleSpec(target, nOptions);
   const type = target.kind === 'letter' ? 'letter' : 'choose';
@@ -176,7 +176,7 @@ function spreadOut(qs) {
 const playBtn = (id, label = '▶ Слушать', opts) => h('button.btn.secondary', { type: 'button', onclick: () => play(id, opts) }, label);
 const audioMissing = () => h('p.notice', 'Запись чтеца для этого элемента ещё не загружена — задание дано по названию.');
 
-export function runSequence(root, specs, { lesson, test = false, title = '', onDone }) {
+export function runSequence(root, specs, { lesson, test = false, title = '', onDone, srs = true, rate = false }) {
   const results = [];
   const queue = [...specs];
   const total = specs.length;
@@ -191,15 +191,24 @@ export function runSequence(root, specs, { lesson, test = false, title = '', onD
     const head = h('div.ex-head', h('b', title), h('span.muted.small', `${Math.min(answered + 1, total)} из ${total}`));
     const box = h('div.card');
     root.append(head, box);
+    let pending = null;
     const finish = (ok, el) => {
       if (el) {
         results.push({ el, group: spec.group || el.group, ok, type: spec.type });
-        recordAnswer({ lesson: lesson.id, type: spec.type, el: el.id, ok, test });
+        // в режиме оценки верный ответ записывается после выбора «трудно / нормально / легко»
+        if (rate && ok && !requeued.has(spec)) pending = el;
+        else recordAnswer({ lesson: lesson.id, type: spec.type, el: el.id, ok, test, srs: srs && !requeued.has(spec), r: ok ? 2 : 0 });
       }
       if (!ok && !test && spec.type !== 'match' && !requeued.has(spec)) { requeued.add(spec); queue.push(spec); }
       else answered++;
     };
-    const continueBtn = () => h('button.btn', { type: 'button', onclick: next, style: 'margin-top:14px' }, queue.length ? 'Дальше' : 'Завершить');
+    const continueBtn = () => {
+      if (!pending) return h('button.btn', { type: 'button', onclick: next, style: 'margin-top:14px' }, queue.length ? 'Дальше' : 'Завершить');
+      const el = pending; pending = null;
+      const go = (r) => () => { recordAnswer({ lesson: lesson.id, type: spec.type, el: el.id, ok: true, test, r }); next(); };
+      return h('div', { style: 'margin-top:14px' }, h('p.muted.small', { style: 'margin:0 0 6px' }, 'Насколько легко вспомнили?'),
+        h('div.row', h('button.btn.secondary', { type: 'button', onclick: go(1) }, 'Трудно'), h('button.btn', { type: 'button', onclick: go(2) }, 'Нормально'), h('button.btn.secondary', { type: 'button', onclick: go(3) }, 'Легко')));
+    };
     ({ choose: renderChoose, letter: renderChoose, match: renderMatch, which: renderWhich, read: renderRead, rule: renderRule, bayt: renderBayt })[spec.type](box, spec, { finish, continueBtn, test, lesson });
   }
   next();
@@ -371,14 +380,14 @@ function renderRead(box, spec, { continueBtn, lesson }) {
   const controls = h('div.row', { style: 'justify-content:center' });
   if (hasAudio(t.id)) controls.append(playBtn(t.id, '▶ Чтец'), playBtn(t.id, '🐢 Медленно', { slow: true }));
   else controls.append(h('span.notice', 'Запись чтеца ещё не загружена.'));
-  if (isSynth(t.id)) box.append(h('p.notice', 'Сейчас звучит черновой синтез, а не чтец. Сверяйте произношение с преподавателем.'));
+  if (isSynth(t.id)) box.append(h('p.notice', 'Сейчас звучит черновой синтез, а не чтец.'));
   box.append(controls);
-  box.append(recorderWidget(t, lesson));
+  box.append(recorderWidget(t, lesson, { srs: spec.srs !== false }));
   box.append(h('p.muted.small', selfMode(lesson, t) ? 'Это самопроверка: запишите себя, прослушайте и честно оцените. То, что не получилось, вернётся на повторение.' : 'Это упражнение не ставит оценку: правильность чтения подтверждает преподаватель.'), continueBtn());
 }
 
 // Виджет записи: записать → прослушать → сравнить → отправить преподавателю
-export function recorderWidget(t, lesson, { rate = true } = {}) {
+export function recorderWidget(t, lesson, { rate = true, srs = true } = {}) {
   const self = selfMode(lesson, t);
   const wrap = h('div.card', { style: 'background:#fafaf7' });
   const status = h('span.muted.small', self ? 'Запись остаётся только на вашем устройстве и никуда не отправляется.' : 'Запись остаётся на вашем устройстве, пока вы сами не отправите её.');
@@ -418,7 +427,7 @@ export function recorderWidget(t, lesson, { rate = true } = {}) {
     for (const [key, label, ok] of opts) row.append(h('button.btn.sm.secondary', { type: 'button', onclick: (ev) => {
       if (rated) return; rated = true;
       [...row.children].forEach((b) => (b.disabled = true)); ev.target.classList.remove('secondary');
-      recordAnswer({ lesson: lesson.id, type: 'self-' + key, el: t.id, ok });
+      recordAnswer({ lesson: lesson.id, type: 'self-' + key, el: t.id, ok, srs: srs && !ok });
       status.textContent = ok ? 'Отмечено: получилось.' : 'Отмечено. Этот пример вернётся на повторение.';
     } }, label));
     wrap.append(h('p.small', { style: 'margin:8px 0 4px' }, 'Сравните себя с образцом и оцените:'), row);

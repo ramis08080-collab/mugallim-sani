@@ -336,7 +336,7 @@ def main():
                     pairs.append([ids.get(a, '?' + a), ids.get(b, '?' + b)])
                 read_ids = [ids.get(w, '?' + w) for w in L['read']]
                 lessons.append({'id': lid, 'title': 'Повторение модуля', 'kind': 'review',
-                                'text': ['Новых букв нет. Повторите пройденное, пройдите итоговый тест и прочитайте слова преподавателю.'] +
+                                'text': ['Новых букв нет. Повторите пройденное, пройдите итоговый тест и проверьте своё чтение слов.'] +
                                         (['Пары для сравнения на слух — в них легко перепутать похожие звуки.'] if extra else []),
                                 'items': extra, 'contrast': pairs, 'readToTeacher': read_ids})
         modules.append({'id': m['id'], 'title': m['title'], 'status': 'book', 'source': f"{m['video']}, {m['pages']}", 'lessons': lessons})

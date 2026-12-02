@@ -334,7 +334,7 @@ def build(eid, start_index):
             blocks.append({'sura': s, 'name_ru': SURA_RU[s], 'name_ar': sura_name_ar(s), 'from': a1, 'to': a2,
                            'ayat': [{'n': a, 'ar': ayah(s, a), 'id': f'q-{s}-{a}'} for a in range(a1, a2 + 1)]})
         sura_lessons.append({'id': f'm16-l{n}', 'title': title, 'kind': 'sura', 'page': 'с. 75–85', 'suras': blocks,
-                             'text': ['Прочитайте суру по аятам. Запишите своё чтение и отправьте преподавателю — он отметит ошибки.',
+                             'text': ['Прочитайте суру по аятам. Запишите своё чтение, прослушайте себя и сравните с образцом чтеца.',
                                       'Записи чтеца для сур появятся позже. Синтезированной озвучки для Корана в приложении нет.']})
     modules.append({'id': 'm16', 'title': 'Модуль 18. Чтение коротких сур', 'source': 'видеоурок 16, с. 75–85', 'lessons': sura_lessons})
     return modules, errors

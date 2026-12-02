@@ -8,7 +8,7 @@ import { ERROR_TYPES, AUDIO_BUCKET, SUBMISSIONS_BUCKET } from './config.js';
 const MASTERED = (m) => m.correct_count >= 3 && m.streak >= 2;
 
 function tabs(active) {
-  const list = [['groups', 'Группы и ученики'], ['reviews', 'Проверка записей'], ['audio', 'Записи чтеца']];
+  const list = [['groups', 'Группы и ученики'], ['audio', 'Записи чтеца']];
   if (isAdmin()) list.push(['roles', 'Роли']);
   return h('div.tabs', list.map(([id, label]) => h('a', { href: `#/teacher/${id}`, class: id === active ? 'active' : '' }, label)));
 }
@@ -55,7 +55,7 @@ async function groupView(body, groupId) {
     sb.from('attempts').select('user_id,created_at').in('user_id', ids).order('created_at', { ascending: false }).limit(1000),
   ]);
   const total = courseElements().length;
-  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'На проверке'), h('th', 'Последнее занятие'), h('th', '')));
+  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'Последнее занятие'), h('th', '')));
   for (const m of members) {
     const id = m.student_id;
     const passed = (prog.data || []).filter((p) => p.user_id === id && p.status === 'passed').length;
@@ -64,7 +64,7 @@ async function groupView(body, groupId) {
     const pending = (subs.data || []).filter((s) => s.student_id === id).length;
     const lastAt = (last.data || []).find((a) => a.user_id === id)?.created_at;
     tbl.append(h('tr', h('td', m.profiles?.full_name || 'без имени'), h('td', `${passed} из ${course.lessons.length}`), h('td', { style: 'min-width:110px' }, progressBar(pct), h('span.small', pct + '%')),
-      h('td', pending ? h('span.badge.warn', pending) : '—'), h('td.small', lastAt ? fmtDate(lastAt) : '—'),
+      h('td.small', lastAt ? fmtDate(lastAt) : '—'),
       h('td', h('a.btn.sm.secondary', { href: `#/teacher/student/${id}` }, 'Подробно'),
         g.teacher_id === session.user.id ? h('button.btn.sm.ghost', { type: 'button', onclick: async () => {
           if (!confirm('Убрать ученика из группы? Его прогресс сохранится.')) return;
@@ -110,10 +110,9 @@ async function studentView(body, id) {
   for (const l of course.lessons.filter((x) => x.kind !== 'intro')) {
     const els = lessonElements(l);
     if (!els.length) continue;
-    body.append(h('div.card', h('h3', l.title), h('table.tbl', h('tr', h('th', 'Элемент'), h('th', 'Узнаёт'), h('th', 'Читает (оценка преподавателя)')),
+    body.append(h('div.card', h('h3', l.title), h('table.tbl', h('tr', h('th', 'Элемент'), h('th', 'Узнаёт')),
       els.map((e) => { const m = mmap[e.id]; const v = vl[vmap[e.id]];
-        return h('tr', h('td.ar', { lang: 'ar' }, e.ar), h('td', m ? [MASTERED(m) ? h('span.badge.ok', 'освоено') : h('span.badge', 'в работе'), h('span.small.muted', ` ${m.correct_count}✓ ${m.wrong_count}✗`)] : h('span.muted', '—')),
-          h('td', v ? h('span.badge.' + v[1], v[0]) : h('span.muted', e.kind === 'letter' ? '' : 'нет оценки'))); }))));
+        return h('tr', h('td.ar', { lang: 'ar' }, e.ar), h('td', m ? [MASTERED(m) ? h('span.badge.ok', 'освоено') : h('span.badge', 'в работе'), h('span.small.muted', ` ${m.correct_count}✓ ${m.wrong_count}✗`)] : h('span.muted', '—'))); }))));
   }
   body.append(h('div.card', h('h3', 'Последние ответы'), (att.data || []).length ? h('table.tbl', h('tr', h('th', 'Когда'), h('th', 'Урок'), h('th', 'Задание'), h('th', 'Элемент'), h('th', '')),
     att.data.map((a) => h('tr', h('td.small', fmtDate(a.created_at)), h('td.small', course.lessonById.get(a.lesson_id)?.title || a.lesson_id), h('td.small', (a.is_test ? 'тест · ' : '') + a.exercise_type),

@@ -1,7 +1,9 @@
 import { h, ar, arHl, esc, toast, progressBar, fmtDate } from './ui.js';
 import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements, levelOf } from './content.js';
-import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, startLesson, isMastered, syncFromServer } from './store.js';
+import { normLevel, today, neededSteps, stepsDone } from './day.js';
+import { NORMS } from './config.js';
+import { state, saveState, streak, dayKey, dueNow, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, startLesson, isMastered, syncFromServer } from './store.js';
 import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
 import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
 import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS, RETRY_AFTER_FAILS, RETRY_HOURS } from './config.js';
@@ -77,20 +79,18 @@ export async function viewHome(root) {
   const pct = masteryPercent();
 
   root.append(h('h1', name ? `Ас-саляму алейкум, ${name}!` : 'Ас-саляму алейкум!'));
-  const stats = h('div.stats',
+  const sn = streak();
+  root.append(h('div.stats',
+    h('div.stat', h('span.muted.small', 'Серия'), h('b', `${sn} ${sn % 10 === 1 && sn % 100 !== 11 ? 'день' : sn % 10 >= 2 && sn % 10 <= 4 && (sn % 100 < 10 || sn % 100 >= 20) ? 'дня' : 'дней'} подряд`), weekStrip()),
     h('div.stat', h('span.muted.small', 'Освоено элементов'), h('b', pct + '%'), progressBar(pct)),
-    h('div.stat', h('span.muted.small', 'Пройдено уроков'), h('b', `${passed} из ${lessons.length}`)),
-    h('div.stat', h('span.muted.small', 'Подтверждено чтение'), h('b', { id: 'read-stat' }, '…'), h('span.muted.small', 'преподавателем')));
-  root.append(stats);
+    h('div.stat', h('span.muted.small', 'Пройдено уроков'), h('b', `${passed} из ${lessons.length}`))));
 
-  if (current) root.append(h('div.card.spread', h('div', h('span.muted.small', 'Текущий урок'), h('h3', { style: 'margin:2px 0' }, current.title)),
-    h('a.btn', { href: `#/lesson/${current.id}` }, state.progress[current.id] ? 'Продолжить' : 'Начать')));
-  else root.append(h('div.card.info', 'Все доступные уроки пройдены. Новые модули появятся после проверки материала по книге.'));
+  root.append(normCard(root));
 
-  if (due.length && passed) {
-    root.append(h('div.card', h('div.spread', h('h3', { style: 'margin:0' }, 'Рекомендуем повторить'), h('a.btn.secondary', { href: '#/review' }, 'Повторить')),
-      h('div.row', { style: 'margin-top:8px' }, due.map((e) => h('span.badge', { style: 'font-size:26px;line-height:1.9;padding:0 12px;background:#fff;border:1px solid var(--line);color:var(--ink)' }, ar(e.ar))))));
-  }
+  if (current) root.append(h('div.card.spread', h('div', h('span.badge', 'Рекомендуем'), h('h3', { style: 'margin:6px 0 2px' }, current.title),
+    h('span.muted.small', `освоено ${masteryPercent(lessonElements(current))}% элементов урока`)),
+    h('a.btn.secondary', { href: `#/lesson/${current.id}` }, 'Открыть урок')));
+  else root.append(h('div.card.info', 'Все доступные уроки пройдены. Продолжайте повторение: приложение возвращает пройденное по расписанию.'));
 
   let shownLevel = null;
   for (const m of course.data.modules) {
@@ -120,13 +120,49 @@ export async function viewHome(root) {
   if (course.data.planned?.length) root.append(h('div.card', h('h2', { style: 'margin:0 0 8px' }, 'Готовятся'),
     h('ul.lesson-list', course.data.planned.map((t) => h('li.locked', h('span', t), h('span.badge.grey', 'скоро'))))));
   root.append(h('p.muted.small', course.data.note), course.data.book ? h('p.muted.small', 'Книга: ' + course.data.book) : null);
+}
 
-  // подтверждённое чтение
-  const { data } = await sb.from('submissions').select('element_id,verdict').eq('student_id', session.user.id).eq('verdict', 'correct').then((r) => r, () => ({ data: null }));
-  const readable = courseElements().filter((e) => e.kind !== 'letter');
-  const ok = new Set((data || []).map((r) => r.element_id));
-  const box = root.querySelector('#read-stat');
-  if (box) box.textContent = data ? `${readable.filter((e) => ok.has(e.id)).length} из ${readable.length}` : '—';
+// Неделя: отметки дней с занятиями
+function weekStrip() {
+  const now = new Date(); const dow = (now.getDay() + 6) % 7;
+  const row = h('div.week');
+  ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].forEach((name, i) => {
+    const d = new Date(now); d.setDate(now.getDate() - dow + i);
+    const rec = state.days[dayKey(d.getTime())];
+    row.append(h('span.wd' + (rec?.done ? '.done' : rec ? '.some' : '') + (i === dow ? '.today' : ''), { title: rec?.done ? 'норма выполнена' : rec ? 'были занятия' : '' }, name, rec?.done ? ' ✓' : ''));
+  });
+  return row;
+}
+
+// Карточка дневной нормы
+function normCard(root) {
+  const card = h('div.card.norm');
+  const choose = () => {
+    card.innerHTML = '';
+    const left = courseElements().filter((e) => !state.mastery[e.id]).length;
+    card.append(h('h3', { style: 'margin:0 0 4px' }, 'Выберите дневную норму'), h('p.muted.small', 'Несколько минут каждый день дают больше, чем долгое занятие раз в неделю. Уровень можно изменить в любой момент.'),
+      h('div.norm-opts', NORMS.map((n) => h('button.option', { type: 'button', onclick: () => { state.norm = n.id; if (state.day && !Object.keys(state.day.steps).length) state.day = null; saveState(); viewHome(root); } },
+        h('b', n.name), h('div.small', `${n.fresh} новых в день · ≈${n.minutes} мин`), h('div.muted.small', `весь материал ≈ за ${Math.ceil(left / n.fresh)} дн.`)))));
+  };
+  const norm = normLevel();
+  if (!norm) { choose(); return card; }
+  const day = today(), steps = neededSteps(day), doneN = stepsDone(day);
+  const mastered = courseElements().filter((e) => isMastered(state.mastery[e.id])).length;
+  card.append(h('div.spread', h('span.badge', `${norm.name} · ${norm.fresh} новых в день`), h('button.btn.sm.ghost', { type: 'button', onclick: choose }, 'Изменить уровень')));
+  if (!steps.length) {
+    const cur = course.lessons.find((l) => l.kind !== 'entry' && ['current', 'open'].includes(lessonStatus(l)));
+    card.append(h('h3', { style: 'margin:10px 0 4px' }, 'Новых элементов и повторений на сегодня нет'),
+      cur ? h('p.muted', `Чтобы появились новые, пройдите урок «${cur.title}».`) : h('p.muted', 'Все уроки пройдены. Повторения появятся по расписанию.'),
+      cur ? h('a.btn', { href: `#/lesson/${cur.id}` }, 'Открыть урок') : null);
+  }
+  else {
+    card.append(h('div.norm-head', h('div.ring' + (day.done ? '.done' : ''), `${doneN}/${steps.length}`),
+      h('div', h('h3', { style: 'margin:0' }, day.done ? 'Норма на сегодня выполнена' : `Сегодня: ${day.fresh.length} новых и ${day.review.length} на повторение`), h('span.muted.small', day.done ? 'Возвращайтесь завтра — придут повторения.' : 'Пройдите все шаги, и норма будет выполнена.'))),
+      h('ul.steps', steps.map(([id, label]) => h('li' + (day.steps[id] ? '.done' : ''), label))),
+      day.done ? null : h('a.btn', { href: '#/day', style: 'display:block;text-align:center' }, doneN ? 'Продолжить' : 'Начать'));
+  }
+  card.append(h('p.muted.small', { style: 'margin:10px 0 0' }, `Всего освоено: ${mastered} из ${courseElements().length} · срок повторения наступил: ${dueNow().length}`));
+  return card;
 }
 
 // ---------- урок ----------
@@ -328,7 +364,7 @@ function renderLearn(body, lesson) {
   const qs = items.filter((e) => e.quran && e.kind !== 'rule');
   if (qs.length) body.append(h('p.small.muted', 'Слова из Корана: ', qs.map((e, i) => [i ? '; ' : '', ar(e.ar), ' — ', quranRef(e)])));
   if (lesson.readToTeacher) {
-    body.append(h('h2', 'Прочитайте преподавателю'), h('p.muted.small', 'Запишите каждое слово и отправьте. Модуль считается освоенным по чтению после оценки преподавателя.'));
+    body.append(h('h2', 'Самопроверка чтения'), h('p.muted.small', 'Запишите каждое слово, прослушайте себя и честно оцените. То, что не получилось, вернётся на повторение.'));
     for (const id of lesson.readToTeacher) { const e = el(id); body.append(h('div.card', h('div.prompt', ar(e.ar)), recorderWidget(e, lesson))); }
   }
   body.append(h('div.row', { style: 'margin-top:16px' }, h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям →')));
@@ -350,7 +386,7 @@ function renderSuraLesson(root, lesson, st) {
   const nx = nextLesson(lesson.id);
   root.append(h('div.card.row', state.progress[lesson.id]?.status === 'passed' ? h('span.badge.ok', 'отмечено как прочитанное') :
     h('button.btn', { type: 'button', onclick: () => { setLessonResult(lesson.id, 100, true, 'самопроверка'); toast('Отмечено'); location.hash = nx ? `#/lesson/${nx.id}` : '#/'; } }, 'Я прочитал(а) — дальше'),
-    h('span.muted.small', 'Правильность чтения подтверждает преподаватель по вашей записи.')));
+    h('span.muted.small', 'Запишите чтение, прослушайте себя и сравните с образцом. Запись остаётся на вашем устройстве.')));
 }
 
 function renderTest(body, lesson, root) {
@@ -392,7 +428,7 @@ function renderTest(body, lesson, root) {
     card.append(tbl);
     if (passed) {
       const nx = nextLesson(lesson.id);
-      card.append(h('p.feedback.ok', lesson.kind === 'entry' ? 'Входной тест пройден. Уроки предыдущего уровня зачтены, уровень открыт.' : lesson.exam ? 'Экзамен сдан, уровень пройден. Продолжайте повторять бейты: приложение будет возвращать их по расписанию.' : lesson.kind === 'review' ? 'Модуль освоен на слух и по узнаванию. Чтение подтверждает преподаватель по вашим записям.' : 'Следующий урок открыт.'));
+      card.append(h('p.feedback.ok', lesson.kind === 'entry' ? 'Входной тест пройден. Уроки предыдущего уровня зачтены, уровень открыт.' : lesson.exam ? 'Экзамен сдан, уровень пройден. Продолжайте повторять бейты: приложение будет возвращать их по расписанию.' : lesson.kind === 'review' ? 'Модуль пройден. Продолжайте повторение: пройденное будет возвращаться по расписанию.' : 'Следующий урок открыт.'));
       if (wrongIds.length) card.append(h('p.small.muted', 'Ошибки попадут в повторение.'));
       card.append(h('div.row', nx ? h('a.btn', { href: `#/lesson/${nx.id}` }, 'Следующий урок →') : h('a.btn', { href: '#/' }, 'На главную'), h('a.btn.secondary', { href: '#/' }, 'К урокам')));
     } else {

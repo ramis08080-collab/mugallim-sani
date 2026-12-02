@@ -1,24 +1,31 @@
 // Прогресс ученика: хранится на устройстве и отправляется в базу. Без сети копится очередь.
 import { sb, session, isStaff } from './db.js';
-import { REVIEW_DAYS } from './config.js';
+import { SRS } from './config.js';
 import { course, courseElements } from './content.js';
 
 const k = (name) => `ms:${session.user?.id || 'guest'}:${name}`;
 const read = (name, def) => { try { return JSON.parse(localStorage.getItem(k(name))) ?? def; } catch { return def; } };
 const write = (name, v) => localStorage.setItem(k(name), JSON.stringify(v));
 
-export const state = { mastery: {}, progress: {}, history: [] };
+export const state = { mastery: {}, progress: {}, history: [], day: null, days: {}, norm: null };
 
 export function loadLocal() {
   state.mastery = read('mastery', {});
   state.progress = read('progress', {});
   state.history = read('history', []);
+  state.day = read('day', null);
+  state.days = read('days', {});
+  state.norm = read('norm', null);
 }
 function saveLocal() {
   write('mastery', state.mastery);
   write('progress', state.progress);
   write('history', state.history.slice(-500));
+  write('day', state.day);
+  write('days', state.days);
+  write('norm', state.norm);
 }
+export const saveState = saveLocal;
 
 // ---- очередь отправки ----
 function queue() { return read('queue', []); }
@@ -66,7 +73,7 @@ export async function syncFromServer() {
   for (const r of m.data || []) {
     const local = state.mastery[r.element_id];
     const u = Date.parse(r.updated_at);
-    if (!local || local.u < u) state.mastery[r.element_id] = { c: r.correct_count, w: r.wrong_count, s: r.streak, n: r.next_review ? Date.parse(r.next_review) : null, u };
+    if (!local || local.u < u) state.mastery[r.element_id] = { f: local?.f, l: local?.l, c: r.correct_count, w: r.wrong_count, s: r.streak, n: r.next_review ? Date.parse(r.next_review) : null, u };
   }
   for (const r of p.data || []) {
     const local = state.progress[r.lesson_id];
@@ -74,6 +81,7 @@ export async function syncFromServer() {
     state.progress[r.lesson_id] = { ...local, status: passed ? 'passed' : 'started', best: Math.max(r.best_score, local?.best || 0),
       passedAt: local?.passedAt || (r.passed_at ? Date.parse(r.passed_at) : null), note: local?.note };
   }
+  for (const r of a.data || []) { const d = dayKey(Date.parse(r.created_at)); if (!state.days[d]) state.days[d] = { n: 1 }; }
   if (a.data?.length) {
     const server = a.data.map((r) => ({ t: Date.parse(r.created_at), lesson: r.lesson_id, type: r.exercise_type, el: r.element_id, ok: r.correct, test: r.is_test })).reverse();
     const lastServer = server.at(-1)?.t || 0;
@@ -84,19 +92,57 @@ export async function syncFromServer() {
 }
 
 // ---- запись ответов ----
-export function recordAnswer({ lesson, type, el, ok, test = false }) {
+export const dayKey = (t = Date.now()) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const startOfDay = (t = Date.now()) => { const d = new Date(t); d.setHours(0, 0, 0, 0); return d.getTime(); };
+// интервал элемента в днях: сохранённый или восстановленный из дат (если запись пришла с сервера)
+export const intervalOf = (m) => m.iv || (m.n && m.u ? Math.max(1, Math.round((m.n - m.u) / 864e5)) : 1);
+export const stageOf = (m) => { if (!m) return 0; const iv = intervalOf(m); return iv < 3 ? 1 : iv < 7 ? 2 : iv < 14 ? 3 : iv < 30 ? 4 : 5; };
+
+// Интервальное повторение. r: 0 — ошибка, 1 — трудно, 2 — нормально, 3 — легко. srs:false — только журнал, без повторения.
+export function recordAnswer({ lesson, type, el, ok, test = false, r, srs = true }) {
   const now = Date.now();
-  if (el) {
-    const m = state.mastery[el] || { c: 0, w: 0, s: 0, n: null, u: now };
-    if (ok) { m.c++; m.s++; m.n = now + REVIEW_DAYS[Math.min(m.s, REVIEW_DAYS.length) - 1] * 864e5; }
-    else { m.w++; m.s = 0; m.n = now; }
-    m.u = now;
+  if (el && srs) {
+    let m = state.mastery[el];
+    const tomorrow = startOfDay(now) + 864e5;
+    if (!m) {
+      // первое знакомство: завтра на повторение
+      m = { c: ok ? 1 : 0, w: ok ? 0 : 1, s: ok ? 1 : 0, iv: 1, n: tomorrow, f: now, l: 0, u: now };
+    } else if (ok) {
+      m.c++; m.s++;
+      const due = !m.n || m.n <= now, learnedToday = m.f && dayKey(m.f) === dayKey(now) && intervalOf(m) <= 1;
+      if (due && !learnedToday) {
+        const base = intervalOf(m), k = r === 1 ? SRS.hard : r === 3 ? SRS.easy : SRS.normal;
+        m.iv = Math.min(SRS.capDays, Math.max(base + (r === 1 ? 0 : r === 3 ? 2 : 1), Math.round(base * k)));
+        m.n = startOfDay(now) + m.iv * 864e5;
+      }
+      m.u = now;
+    } else {
+      m.w++; m.s = 0; m.l = (m.l || 0) + 1;
+      m.iv = Math.max(1, Math.floor(intervalOf(m) / 4));
+      m.n = tomorrow; m.u = now;
+    }
     state.mastery[el] = m;
   }
   state.history.push({ t: now, lesson, type, el, ok, test });
+  state.days[dayKey(now)] = { ...(state.days[dayKey(now)] || {}), n: (state.days[dayKey(now)]?.n || 0) + 1 };
   saveLocal();
   enqueue({ t: 'attempt', row: { lesson_id: lesson, exercise_type: type, element_id: el || null, correct: ok, is_test: test } });
-  if (el) enqueue({ t: 'mastery', id: el });
+  if (el && srs) enqueue({ t: 'mastery', id: el });
+}
+
+// Серия дней: сколько дней подряд (до сегодня или вчера) были занятия
+export function streak() {
+  let n = 0, t = startOfDay();
+  if (!state.days[dayKey(t)]) t -= 864e5;
+  while (state.days[dayKey(t)]) { n++; t -= 864e5; }
+  return n;
+}
+
+// Элементы, срок повторения которых наступил: сначала самые просроченные, затем с большим числом ошибок
+export function dueNow() {
+  const now = Date.now();
+  return courseElements().filter((e) => { const m = state.mastery[e.id]; return m && m.n && m.n <= now; })
+    .sort((a, b) => (state.mastery[a.id].n - state.mastery[b.id].n) || (state.mastery[b.id].w - state.mastery[a.id].w));
 }
 
 // Отметки, которые хранятся только на устройстве: самопроверка экзамена, неудачные попытки
