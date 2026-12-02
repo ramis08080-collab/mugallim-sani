@@ -261,7 +261,7 @@ function renderChoose(box, spec, { finish, continueBtn, test }) {
 
 function renderRule(box, spec, { finish, continueBtn, test }) {
   const t = spec.target;
-  box.append(h('p', 'Какое правило в выделенном месте?'), h('div.prompt.rule-q', arHl(t.ar, t.hl), h('p.muted.small', quranRef(t))));
+  box.append(h('p', course.lessonById.get(t.lesson)?.ruleQ || 'Какое правило в выделенном месте?'), h('div.prompt.rule-q', arHl(t.ar, t.hl), h('p.muted.small', quranRef(t))));
   const opts = h('div.options');
   let done = false;
   for (const o of spec.options) {

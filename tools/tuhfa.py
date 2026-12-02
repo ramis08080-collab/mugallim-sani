@@ -214,6 +214,8 @@ def _lesson(eid, errors, bayts, mid, n, L, rules, tr, chapter_of, prefix='tuhfa'
            'sections': [{'h': t, 'p': p} for t, p in L['sections']], 'mistakes': L['mistakes'], 'notes': L['notes'], 'items': items + bayt_items}
     if L['rules']:
         out['rules'] = [{'key': r, 'name': rules[r]} for r in L['rules']]
+    if L.get('ruleQ'):
+        out['ruleQ'] = L['ruleQ']
     return out
 
 
