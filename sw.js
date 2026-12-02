@@ -1,5 +1,5 @@
 // Офлайн: оболочка приложения и учебный материал кэшируются; записи чтеца — по мере прослушивания.
-const VERSION = 'v20';
+const VERSION = 'v21';
 const SHELL = `shell-${VERSION}`;
 const AUDIO = 'audio-v1';
 const FILES = [
