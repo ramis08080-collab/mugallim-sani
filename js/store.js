@@ -26,6 +26,9 @@ function saveLocal() {
   write('norm', state.norm);
 }
 export const saveState = saveLocal;
+// отправить на сервер состояние дня или выбранную норму
+export function syncDay() { if (state.day) enqueue({ t: 'day', id: state.day.date }); }
+export function syncNorm() { enqueue({ t: 'norm', id: 'norm' }); }
 
 // ---- очередь отправки ----
 function queue() { return read('queue', []); }
@@ -45,7 +48,13 @@ export async function flush() {
       else if (op.t === 'mastery') {
         const m = state.mastery[op.id];
         if (m) ({ error } = await sb.from('mastery').upsert({ user_id: session.user.id, element_id: op.id,
-          correct_count: m.c, wrong_count: m.w, streak: m.s, next_review: m.n ? new Date(m.n).toISOString() : null, updated_at: new Date(m.u).toISOString() }));
+          correct_count: m.c, wrong_count: m.w, streak: m.s, interval_days: m.iv || null, first_seen: m.f ? new Date(m.f).toISOString() : null, lapses: m.l || 0, next_review: m.n ? new Date(m.n).toISOString() : null, updated_at: new Date(m.u).toISOString() }));
+      } else if (op.t === 'day') {
+        const d = state.day?.date === op.id ? state.day : null;
+        if (d) ({ error } = await sb.from('daily_log').upsert({ user_id: session.user.id, day: d.date, norm: state.norm, fresh_count: d.fresh.length, review_count: d.review.length,
+          steps: d.steps, done: d.done, completed_at: d.done ? new Date().toISOString() : null, updated_at: new Date().toISOString() }));
+      } else if (op.t === 'norm') {
+        ({ error } = await sb.from('profiles').update({ norm: state.norm }).eq('id', session.user.id));
       } else if (op.t === 'progress') {
         const p = state.progress[op.id];
         if (p) ({ error } = await sb.from('lesson_progress').upsert({ user_id: session.user.id, lesson_id: op.id, status: p.status,
@@ -73,7 +82,7 @@ export async function syncFromServer() {
   for (const r of m.data || []) {
     const local = state.mastery[r.element_id];
     const u = Date.parse(r.updated_at);
-    if (!local || local.u < u) state.mastery[r.element_id] = { f: local?.f, l: local?.l, c: r.correct_count, w: r.wrong_count, s: r.streak, n: r.next_review ? Date.parse(r.next_review) : null, u };
+    if (!local || local.u < u) state.mastery[r.element_id] = { f: r.first_seen ? Date.parse(r.first_seen) : local?.f, l: r.lapses ?? local?.l, iv: r.interval_days || undefined, c: r.correct_count, w: r.wrong_count, s: r.streak, n: r.next_review ? Date.parse(r.next_review) : null, u };
   }
   for (const r of p.data || []) {
     const local = state.progress[r.lesson_id];
@@ -82,6 +91,10 @@ export async function syncFromServer() {
       passedAt: local?.passedAt || (r.passed_at ? Date.parse(r.passed_at) : null), note: local?.note };
   }
   for (const r of a.data || []) { const d = dayKey(Date.parse(r.created_at)); if (!state.days[d]) state.days[d] = { n: 1 }; }
+  // норма и выполненные дни — с сервера (для другого устройства)
+  const [pr, dl] = await Promise.all([sb.from('profiles').select('norm').eq('id', uid).single(), sb.from('daily_log').select('day,done').eq('user_id', uid).order('day', { ascending: false }).limit(60)]);
+  if (!state.norm && pr.data?.norm) state.norm = pr.data.norm;
+  for (const r of dl.data || []) state.days[r.day] = { ...(state.days[r.day] || { n: 1 }), done: r.done || state.days[r.day]?.done };
   if (a.data?.length) {
     const server = a.data.map((r) => ({ t: Date.parse(r.created_at), lesson: r.lesson_id, type: r.exercise_type, el: r.element_id, ok: r.correct, test: r.is_test })).reverse();
     const lastServer = server.at(-1)?.t || 0;

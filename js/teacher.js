@@ -48,14 +48,16 @@ async function groupView(body, groupId) {
   const { data: members } = await sb.from('group_members').select('student_id, joined_at, profiles(full_name)').eq('group_id', groupId);
   if (!members?.length) return body.append(h('div.card', 'В группе пока нет учеников.'));
   const ids = members.map((m) => m.student_id);
-  const [prog, mast, subs, last] = await Promise.all([
+  const since = new Date(Date.now() - 6 * 864e5).toISOString().slice(0, 10);
+  const [prog, mast, subs, last, days] = await Promise.all([
     sb.from('lesson_progress').select('user_id,lesson_id,status,best_score').in('user_id', ids),
     sb.from('mastery').select('user_id,correct_count,streak').in('user_id', ids),
     sb.from('submissions').select('student_id,status').in('student_id', ids).eq('status', 'pending'),
     sb.from('attempts').select('user_id,created_at').in('user_id', ids).order('created_at', { ascending: false }).limit(1000),
+    sb.from('daily_log').select('user_id,day,done,norm').in('user_id', ids).gte('day', since),
   ]);
   const total = courseElements().length;
-  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'Последнее занятие'), h('th', '')));
+  const tbl = h('table.tbl', h('tr', h('th', 'Ученик'), h('th', 'Уроков пройдено'), h('th', 'Освоено'), h('th', 'Норма за 7 дней'), h('th', 'Последнее занятие'), h('th', '')));
   for (const m of members) {
     const id = m.student_id;
     const passed = (prog.data || []).filter((p) => p.user_id === id && p.status === 'passed').length;
@@ -64,6 +66,7 @@ async function groupView(body, groupId) {
     const pending = (subs.data || []).filter((s) => s.student_id === id).length;
     const lastAt = (last.data || []).find((a) => a.user_id === id)?.created_at;
     tbl.append(h('tr', h('td', m.profiles?.full_name || 'без имени'), h('td', `${passed} из ${course.lessons.length}`), h('td', { style: 'min-width:110px' }, progressBar(pct), h('span.small', pct + '%')),
+      h('td', (() => { const d = (days.data || []).filter((x) => x.user_id === id); const n = d.filter((x) => x.done).length; return d.length ? h('span.badge' + (n >= 5 ? '.ok' : n ? '' : '.grey'), `${n} из 7`) : h('span.muted', '—'); })()),
       h('td.small', lastAt ? fmtDate(lastAt) : '—'),
       h('td', h('a.btn.sm.secondary', { href: `#/teacher/student/${id}` }, 'Подробно'),
         g.teacher_id === session.user.id ? h('button.btn.sm.ghost', { type: 'button', onclick: async () => {

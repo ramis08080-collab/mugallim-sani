@@ -2,7 +2,7 @@
 // Алгоритм перенесён из «Класса арабского»; единица нормы — элемент урока (буква, слог, слово, пример правила, бейт).
 import { h, ar, arHl, shuffle, toast } from './ui.js';
 import { course, el, lessonElements, knownUpTo, quranRef } from './content.js';
-import { state, saveState, lessonStatus, dueNow, dayKey, streak, recordAnswer } from './store.js';
+import { state, saveState, syncDay, lessonStatus, dueNow, dayKey, streak, recordAnswer } from './store.js';
 import { chooseSpec, runSequence, recorderWidget } from './exercises.js';
 import { hasAudio, play } from './audio.js';
 import { NORMS, DAY_STEPS } from './config.js';
@@ -50,6 +50,7 @@ function markStep(day, id) {
     state.days[day.date] = { ...(state.days[day.date] || {}), done: true };
   }
   saveState();
+  syncDay();
 }
 
 // «Ещё порция» сверх нормы: новый набор на тот же день

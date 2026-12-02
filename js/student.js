@@ -3,7 +3,7 @@ import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements, levelOf } from './content.js';
 import { normLevel, today, neededSteps, stepsDone } from './day.js';
 import { NORMS } from './config.js';
-import { state, saveState, streak, dayKey, dueNow, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, startLesson, isMastered, syncFromServer } from './store.js';
+import { state, saveState, syncNorm, streak, dayKey, dueNow, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, startLesson, isMastered, syncFromServer } from './store.js';
 import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
 import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
 import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS, RETRY_AFTER_FAILS, RETRY_HOURS } from './config.js';
@@ -141,7 +141,7 @@ function normCard(root) {
     card.innerHTML = '';
     const left = courseElements().filter((e) => !state.mastery[e.id]).length;
     card.append(h('h3', { style: 'margin:0 0 4px' }, 'Выберите дневную норму'), h('p.muted.small', 'Несколько минут каждый день дают больше, чем долгое занятие раз в неделю. Уровень можно изменить в любой момент.'),
-      h('div.norm-opts', NORMS.map((n) => h('button.option', { type: 'button', onclick: () => { state.norm = n.id; if (state.day && !Object.keys(state.day.steps).length) state.day = null; saveState(); viewHome(root); } },
+      h('div.norm-opts', NORMS.map((n) => h('button.option', { type: 'button', onclick: () => { state.norm = n.id; if (state.day && !Object.keys(state.day.steps).length) state.day = null; saveState(); syncNorm(); viewHome(root); } },
         h('b', n.name), h('div.small', `${n.fresh} новых в день · ≈${n.minutes} мин`), h('div.muted.small', `весь материал ≈ за ${Math.ceil(left / n.fresh)} дн.`)))));
   };
   const norm = normLevel();
