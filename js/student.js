@@ -3,7 +3,7 @@ import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements, levelOf } from './content.js';
 import { normLevel, today, neededSteps, stepsDone } from './day.js';
 import { NORMS } from './config.js';
-import { state, saveState, syncNorm, streak, dayKey, dueNow, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, startLesson, isMastered, syncFromServer } from './store.js';
+import { state, saveState, syncNorm, streak, dayKey, dueNow, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, markDone, testStart, testSubmit, startLesson, isMastered, syncFromServer } from './store.js';
 import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
 import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
 import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS, RETRY_AFTER_FAILS, RETRY_HOURS } from './config.js';
@@ -327,7 +327,7 @@ function renderLearn(body, lesson) {
     const alpha = course.data.alphabet;
     body.append(playerBar(alpha.map((a) => a.id)));
     body.append(h('div.grid', alpha.map((a) => tile(a, true))));
-    body.append(h('div.card.row', h('button.btn', { type: 'button', onclick: () => { setLessonResult(lesson.id, 100, true); toast('Вступление завершено'); location.hash = `#/lesson/${nextLesson(lesson.id).id}`; } }, 'Завершить вступление'),
+    body.append(h('div.card.row', h('button.btn', { type: 'button', onclick: () => { markDone(lesson.id); toast('Вступление завершено'); location.hash = `#/lesson/${nextLesson(lesson.id).id}`; } }, 'Завершить вступление'),
       h('a.btn.secondary', { href: `#/lesson/${lesson.id}/test` }, 'Я знаю буквы — входной тест')));
     return;
   }
@@ -385,7 +385,7 @@ function renderSuraLesson(root, lesson, st) {
   root.append(h('p.muted.small', 'Текст Корана — мединский мусхаф (проект quran-json, источник quranenc.com, CC BY-SA 4.0).'));
   const nx = nextLesson(lesson.id);
   root.append(h('div.card.row', state.progress[lesson.id]?.status === 'passed' ? h('span.badge.ok', 'отмечено как прочитанное') :
-    h('button.btn', { type: 'button', onclick: () => { setLessonResult(lesson.id, 100, true, 'самопроверка'); toast('Отмечено'); location.hash = nx ? `#/lesson/${nx.id}` : '#/'; } }, 'Я прочитал(а) — дальше'),
+    h('button.btn', { type: 'button', onclick: () => { markDone(lesson.id, 'самопроверка'); toast('Отмечено'); location.hash = nx ? `#/lesson/${nx.id}` : '#/'; } }, 'Я прочитал(а) — дальше'),
     h('span.muted.small', 'Запишите чтение, прослушайте себя и сравните с образцом. Запись остаётся на вашем устройстве.')));
 }
 
@@ -393,17 +393,35 @@ function renderTest(body, lesson, root) {
   const { questions, gated } = buildTest(lesson);
   body.append(h('div.card.info', `Тест: ${questions.length} вопросов. Чтобы пройти, нужно не меньше ${lesson.pass || PASS_PERCENT}% верных` + (gated.length ? ` и каждая новая буква или огласовка — минимум ${PER_GROUP_MIN} из ${PER_GROUP_QUESTIONS}.` : '.') + ' Подсказок во время теста нет.'),
     h('button.btn', { type: 'button', onclick: start }, 'Начать тест'));
-  function start() {
+  let ticket = null;
+  async function start() {
+    try { ticket = await testStart(lesson.id); }
+    catch (e) { return toast('Тест проверяется на сервере: нужна сеть. ' + (e.message || '')); }
     body.innerHTML = '';
-    runSequence(body, questions, { lesson, test: true, title: 'Тест', onDone: (res) => showResult(res) });
+    runSequence(body, questions, { lesson, test: true, title: 'Тест', onDone: (res) => submit(res) });
   }
-  function showResult(res) {
-    const okCount = res.filter((r) => r.ok).length;
-    const score = Math.round((okCount / Math.max(res.length, 1)) * 100);
+  async function submit(res) {
+    body.innerHTML = '';
+    body.append(h('div.card', 'Проверяем ответы…'));
+    let server;
+    try { server = await testSubmit(ticket, res); }
+    catch (e) {
+      body.innerHTML = '';
+      body.append(h('div.card.notice', 'Не удалось отправить ответы на проверку: ' + (e.message || e)), h('button.btn', { type: 'button', onclick: () => submit(res) }, 'Отправить ещё раз'));
+      return;
+    }
+    showResult(res, server);
+  }
+  function showResult(res, server) {
+    // результат считает сервер; страница только показывает его
+    const verdict = new Map(server.results.map((r, i) => [i, r.ok]));
+    res.forEach((r, i) => { r.ok = verdict.get(i); });
+    const okCount = server.correct;
+    const score = server.score;
     const byGroup = {};
     for (const r of res) { (byGroup[r.group] ||= { ok: 0, n: 0, wrong: new Set() }).n++; if (r.ok) byGroup[r.group].ok++; else byGroup[r.group].wrong.add(r.el.id); }
-    const failedGroups = gated.filter((g) => byGroup[g] && byGroup[g].ok < Math.ceil((PER_GROUP_MIN / PER_GROUP_QUESTIONS) * byGroup[g].n));
-    const passed = score >= (lesson.pass || PASS_PERCENT) && !failedGroups.length;
+    const failedGroups = server.failed_groups || [];
+    const passed = server.passed;
     const wrongIds = [...new Set(res.filter((r) => !r.ok).map((r) => r.el.id))];
 
     if (lesson.kind === 'intro') {
@@ -422,7 +440,10 @@ function renderTest(body, lesson, root) {
     }
 
     body.innerHTML = '';
-    const card = h('div.card.stack', h('h2', passed ? 'Тест пройден' : 'Тест пока не пройден'), h('p', `Результат: ${okCount} из ${res.length} (${score}%).`));
+    const card = h('div.card.stack', h('h2', passed ? 'Тест пройден' : 'Тест пока не пройден'), h('p', `Результат: ${okCount} из ${res.length} (${score}%).`),
+      server.too_fast ? h('p.feedback.bad', 'Ответы даны слишком быстро — такой результат не засчитывается. Читайте вопросы внимательно.') : null,
+      passed && score >= 90 && lesson.kind !== 'entry' ? h('p', h('span.badge.gold', '⭐ золотой урок'), ' результат от 90 % без подсказок') : null,
+      server.xp ? h('p.muted.small', `Очки: +${server.xp}`) : null);
     const tbl = h('table.tbl', h('tr', h('th', 'Тема'), h('th', 'Верно'), h('th', '')));
     for (const [g, v] of Object.entries(byGroup)) tbl.append(h('tr', h('td', g), h('td', `${v.ok} из ${v.n}`), h('td', failedGroups.includes(g) ? h('span.badge.bad', 'нужно повторить') : v.ok === v.n ? h('span.badge.ok', 'отлично') : '')));
     card.append(tbl);

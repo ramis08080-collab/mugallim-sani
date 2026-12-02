@@ -53,12 +53,14 @@ export async function flush() {
         const d = state.day?.date === op.id ? state.day : null;
         if (d) ({ error } = await sb.from('daily_log').upsert({ user_id: session.user.id, day: d.date, norm: state.norm, fresh_count: d.fresh.length, review_count: d.review.length,
           steps: d.steps, done: d.done, completed_at: d.done ? new Date().toISOString() : null, updated_at: new Date().toISOString() }));
+        if (d?.done && !error) await sb.rpc('complete_day');
       } else if (op.t === 'norm') {
         ({ error } = await sb.from('profiles').update({ norm: state.norm }).eq('id', session.user.id));
       } else if (op.t === 'progress') {
-        const p = state.progress[op.id];
-        if (p) ({ error } = await sb.from('lesson_progress').upsert({ user_id: session.user.id, lesson_id: op.id, status: p.status,
-          best_score: p.best, passed_at: p.passedAt ? new Date(p.passedAt).toISOString() : null, updated_at: new Date().toISOString() }));
+        // «пройден» ставит только сервер; ученик записывает лишь начало урока
+        ({ error } = await sb.from('lesson_progress').upsert({ user_id: session.user.id, lesson_id: op.id, status: 'started', best_score: 0 }, { onConflict: 'user_id,lesson_id', ignoreDuplicates: true }));
+      } else if (op.t === 'done') {
+        ({ error } = await sb.rpc('mark_done', { p_lesson: op.id }));
       }
       if (error && /fetch|network|Failed/i.test(error.message || '')) break; // нет сети — попробуем позже
       q = queue(); q.shift(); setQueue(q);
@@ -86,9 +88,10 @@ export async function syncFromServer() {
   }
   for (const r of p.data || []) {
     const local = state.progress[r.lesson_id];
-    const passed = r.status === 'passed' || local?.status === 'passed';
+    // сервер — источник истины: если преподаватель вернул урок на повторение, он снова «начат»
+    const passed = r.status === 'passed';
     state.progress[r.lesson_id] = { ...local, status: passed ? 'passed' : 'started', best: Math.max(r.best_score, local?.best || 0),
-      passedAt: local?.passedAt || (r.passed_at ? Date.parse(r.passed_at) : null), note: local?.note };
+      passedAt: passed ? (r.passed_at ? Date.parse(r.passed_at) : local?.passedAt) : null, note: local?.note, golden: !!r.golden_at, returned: !!r.returned_at && !passed };
   }
   for (const r of a.data || []) { const d = dayKey(Date.parse(r.created_at)); if (!state.days[d]) state.days[d] = { n: 1 }; }
   // норма и выполненные дни — с сервера (для другого устройства)
@@ -169,11 +172,29 @@ export function setLessonMeta(lessonId, patch) {
 export function setLessonResult(lessonId, score, passed, note) {
   const p = state.progress[lessonId] || { status: 'started', best: 0, passedAt: null };
   p.best = Math.max(p.best, score);
-  if (passed && p.status !== 'passed') { p.status = 'passed'; p.passedAt = Date.now(); }
+  if (passed && p.status !== 'passed') { p.status = 'passed'; p.passedAt = Date.now(); p.returned = false; }
+  if (passed && score >= 90) p.golden = true;
   if (note) p.note = note;
   state.progress[lessonId] = p;
   saveLocal();
-  enqueue({ t: 'progress', id: lessonId });
+}
+
+// Урок без теста (вступление, чтение суры): отметка уходит на сервер, без сети — из очереди
+export function markDone(lessonId, note) {
+  setLessonResult(lessonId, 100, true, note);
+  enqueue({ t: 'done', id: lessonId });
+}
+
+// Тест на сервере: билет и сдача
+export async function testStart(lessonId) {
+  const { data, error } = await sb.rpc('test_start', { p_lesson: lessonId });
+  if (error) throw error;
+  return data;
+}
+export async function testSubmit(session_id, results) {
+  const { data, error } = await sb.rpc('test_submit', { p_session: session_id, p_answers: results.map((r) => ({ e: r.el.id, ...r.ans })) });
+  if (error) throw error;
+  return data;
 }
 
 export function startLesson(lessonId) {

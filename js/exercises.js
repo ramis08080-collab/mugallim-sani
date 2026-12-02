@@ -3,7 +3,7 @@ import { h, ar, arHl, shuffle, toast } from './ui.js';
 import { hasAudio, isSynth, play, stop, settings, startRecording, playBlob } from './audio.js';
 import { SELF_CHECK_LEVELS } from './config.js';
 import { lessonElements, knownUpTo, quranRef, course, el, lessonRules, levelElements, levelOf } from './content.js';
-import { recordAnswer } from './store.js';
+import { recordAnswer, state, isMastered } from './store.js';
 import { PER_GROUP_QUESTIONS } from './config.js';
 import { sendSubmission } from './submit.js';
 
@@ -110,13 +110,25 @@ export function buildPractice(lesson) {
 }
 
 // Тест урока: по PER_GROUP_QUESTIONS вопросов на каждую новую букву / огласовку, плюс сочетания
+// Отбор с весом: чаще попадается то, где были ошибки и что ещё не освоено
+export function weighted(list, n) {
+  const pool = list.map((e) => { const m = state.mastery[e.id]; return { e, w: 1 + 2 * (m?.w || 0) + (isMastered(m) ? 0 : 1) }; });
+  const out = [];
+  while (out.length < n && pool.length) {
+    let r = Math.random() * pool.reduce((s, x) => s + x.w, 0), i = 0;
+    while (i < pool.length - 1 && (r -= pool[i].w) > 0) i++;
+    out.push(pool.splice(i, 1)[0].e);
+  }
+  return out;
+}
+
 export function buildTest(lesson) {
   const pool = knownUpTo(lesson.id);
   if (lesson.kind === 'entry') {
     // входной тест: материал всех предыдущих уровней — буквы, слоги, слова, правила
     const all = Array.from({ length: levelOf(lesson) - 1 }, (_, k) => levelElements(k + 1)).flat();
     const n = lesson.questions || 30;
-    const pick = (kinds, k) => shuffle(all.filter((e) => kinds.includes(e.kind))).slice(0, k).map((e) => chooseSpec(e, all, 4)).filter(Boolean);
+    const pick = (kinds, k) => weighted(all.filter((e) => kinds.includes(e.kind)), k).map((e) => chooseSpec(e, all, 4)).filter(Boolean);
     const qs = [...pick(['letter'], Math.round(n * 0.2)), ...pick(['syllable'], Math.round(n * 0.2)), ...pick(['word'], Math.round(n * 0.3))];
     qs.push(...pick(['rule'], n - qs.length));
     return { questions: shuffle(qs), gated: [] };
@@ -124,9 +136,9 @@ export function buildTest(lesson) {
   if (lesson.exam) {
     // экзамен уровня: поровну правила и бейты из всех модулей уровня
     const all = levelElements(levelOf(lesson));
-    const pick = (kind, n) => shuffle(all.filter((e) => e.kind === kind)).slice(0, n).map((e) => chooseSpec(e, pool, 4)).filter(Boolean);
+    const pick = (kind, n) => weighted(all.filter((e) => e.kind === kind), n).map((e) => chooseSpec(e, pool, 4)).filter(Boolean);
     const half = Math.round((lesson.questions || 40) / 2);
-    const bayts = shuffle(all.filter((e) => e.kind === 'bayt')).slice(0, half).map((e, i) => baytSpec(e, ['build', 'next', 'build', 'gap'][i % 4])).filter(Boolean);
+    const bayts = weighted(all.filter((e) => e.kind === 'bayt'), half).map((e, i) => baytSpec(e, ['build', 'next', 'build', 'gap'][i % 4])).filter(Boolean);
     return { questions: shuffle([...pick('rule', half), ...bayts]), gated: [] };
   }
   if (lesson.kind !== 'lesson') return buildMixedTest(moduleElementsOf(lesson).filter((e) => e.kind !== 'name'), pool, lesson.kind === 'intro' ? 15 : 14);
@@ -156,7 +168,7 @@ function moduleElementsOf(lesson) {
 function buildMixedTest(candidates, pool, n) {
   const allPool = [...new Map([...pool, ...candidates].map((e) => [e.id, e])).values()];
   const questions = [];
-  for (const e of shuffle(candidates)) { if (questions.length >= n) break; const s = chooseSpec(e, allPool, 4); if (s) questions.push(s); }
+  for (const e of weighted(candidates, candidates.length)) { if (questions.length >= n) break; const s = chooseSpec(e, allPool, 4); if (s) questions.push(s); }
   return { questions, gated: [] };
 }
 
@@ -192,9 +204,9 @@ export function runSequence(root, specs, { lesson, test = false, title = '', onD
     const box = h('div.card');
     root.append(head, box);
     let pending = null;
-    const finish = (ok, el) => {
+    const finish = (ok, el, ans) => {
       if (el) {
-        results.push({ el, group: spec.group || el.group, ok, type: spec.type });
+        results.push({ el, group: spec.group || el.group, ok, type: spec.type, ans });
         // в режиме оценки верный ответ записывается после выбора «трудно / нормально / легко»
         if (rate && ok && !requeued.has(spec)) pending = el;
         else recordAnswer({ lesson: lesson.id, type: spec.type, el: el.id, ok, test, srs: srs && !requeued.has(spec), r: ok ? 2 : 0 });
@@ -234,7 +246,7 @@ function renderChoose(box, spec, { finish, continueBtn, test }) {
       const ok = o.id === t.id;
       b.classList.add(ok ? 'correct' : 'wrong');
       [...opts.children].forEach((c, i) => { if (spec.options[i].id === t.id) c.classList.add('correct'); else if (c !== b) c.classList.add('dim'); });
-      finish(ok, t);
+      finish(ok, t, { k: 'pick', p: o.id });
       const fb = test
         ? h('div.feedback', { class: 'grey' }, 'Ответ записан.')
         : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : ['Неверно. Правильно: ', ar(t.ar), settings.translit ? ` (${t.label})` : '']);
@@ -259,7 +271,7 @@ function renderRule(box, spec, { finish, continueBtn, test }) {
       const ok = o.key === t.rule;
       b.classList.add(ok ? 'correct' : 'wrong');
       [...opts.children].forEach((c, i) => { if (spec.options[i].key === t.rule) c.classList.add('correct'); else if (c !== b) c.classList.add('dim'); });
-      finish(ok, t);
+      finish(ok, t, { k: 'rule', p: o.key });
       box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : `Неверно. Здесь: ${t.group}.`), continueBtn());
     };
     opts.append(b);
@@ -285,7 +297,7 @@ function renderBuild(box, spec, { finish, continueBtn, test }) {
     if (done) return; done = true;
     const ok = placed.every((x, k) => x.w === spec.words[k]);
     line.classList.add(ok ? 'correct' : 'wrong'); check.remove();
-    finish(ok, t);
+    finish(ok, t, { k: 'build', p: placed.map((x) => x.w) });
     box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : ['Неверно. Бейт целиком: ', h('span', { lang: 'ar', class: 'ar' }, `${t.sadr} ٭ ${t.ajuz}`)]),
       !test && t.tr ? h('p.muted.small', 'Смысл: ' + t.tr) : null, continueBtn());
   };
@@ -309,7 +321,7 @@ function renderBayt(box, spec, ctx) {
       const ok = o === spec.answer;
       b.classList.add(ok ? 'correct' : 'wrong');
       [...opts.children].forEach((c, i) => { if (spec.options[i] === spec.answer) c.classList.add('correct'); else if (c !== b) c.classList.add('dim'); });
-      finish(ok, t);
+      finish(ok, t, spec.mode === 'gap' ? { k: 'gap', w: spec.word, p: o } : { k: 'next', p: o });
       box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : ['Неверно. Бейт целиком: ', h('span', { lang: 'ar', class: 'ar' }, `${t.sadr} ٭ ${t.ajuz}`)]),
         !test && t.tr ? h('p.muted.small', 'Смысл: ' + t.tr) : null, continueBtn());
     };
