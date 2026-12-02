@@ -238,7 +238,7 @@ def build(eid):
         if M['test']:
             lessons.append({'id': f'{mid}-test', 'title': M['test'], 'kind': 'review', 'page': f'бейты {a}–{b}', 'pass': 80, 'matnAll': True,
                             'text': [f'Итоговый тест модуля: правила и бейты {a}–{b}. Перед тестом повторите бейты по памяти.'], 'items': []})
-        modules.append({'id': mid, 'level': 2, 'status': 'draft', 'title': M['title'],
+        modules.append({'id': mid, 'level': 2, 'title': M['title'],
                         'source': f'«Тухфат аль-Атфаль», бейты {a}–{b}', 'lessons': lessons})
     modules[0]['lessons'].insert(0, {
         'id': 't2-entry', 'title': 'Входной тест на уровень 2', 'kind': 'entry', 'page': '', 'pass': 85, 'questions': 30, 'items': [],

@@ -207,8 +207,8 @@ export const isMastered = (m) => !!m && m.c >= 3 && m.s >= 2;
 export function lessonStatus(lesson) {
   const p = state.progress[lesson.id];
   if (p?.status === 'passed') return 'passed';
-  // черновой модуль преподаватель просматривает без последовательной блокировки
-  if (isStaff() && course.data.modules.find((m) => m.id === lesson.module)?.status === 'draft') return p ? 'current' : 'open';
+  // преподаватель просматривает любой урок без последовательной блокировки
+  if (isStaff() && lesson.kind !== 'entry') return p ? 'current' : 'open';
   const i = course.lessons.indexOf(lesson);
   // предыдущий обычный урок (входные тесты в цепочке не участвуют)
   let j = i - 1;
