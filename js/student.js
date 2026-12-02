@@ -253,8 +253,10 @@ function baytBlock(b) {
 }
 
 function renderMatn(body, lesson) {
-  body.append(h('h2', 'Бейты'), h('div.card.stack', lesson.matn.map(baytBlock),
-    h('p.muted.small', 'Перевод смысловой. Текст матна — «Тухфат аль-Атфаль», библиотека «Шамиля», книга № 9632.')));
+  const lvl = course.data.modules.find((x) => x.id === lesson.module)?.level;
+  if (lesson.matn.length) body.append(h('h2', 'Бейты'), h('div.card.stack', lesson.matn.map(baytBlock),
+    h('p.muted.small', lvl === 3 ? 'Перевод смысловой. Текст матна — «аль-Мукаддима аль-Джазарийя», библиотека «Шамиля», книга № 1096.'
+      : 'Перевод смысловой. Текст матна — «Тухфат аль-Атфаль», библиотека «Шамиля», книга № 9632.')));
   if (lesson.words?.length) body.append(h('h3', 'Пословно'), h('div.card', h('table.tbl.words', lesson.words.map((w) => h('tr', h('td.ar', { lang: 'ar' }, w.ar), h('td', w.ru))))));
   for (const sec of lesson.sections || []) body.append(h('div.card.stack', h('h3', { style: 'margin:0' }, sec.h), sec.p.map((x) => h('p', { style: 'margin:0' }, x))));
   if (lesson.mistakes?.length) body.append(h('div.card.notice', h('b', 'Частые ошибки русскоязычных'), h('ul', lesson.mistakes.map((x) => h('li', x)))));
@@ -322,7 +324,8 @@ function renderLearn(body, lesson) {
   if (lesson.exam) return renderExam(body, lesson);
   if (lesson.matnAll) {
     const m = course.data.modules.find((x) => x.id === lesson.module);
-    body.append(h('h2', 'Все бейты модуля'), h('div.card.stack', m.lessons.flatMap((l) => l.matn || []).map(baytBlock)));
+    const all = m.lessons.flatMap((l) => l.matn || []);
+    if (all.length) body.append(h('h2', 'Все бейты модуля'), h('div.card.stack', all.map(baytBlock)));
     body.append(h('div.row', { style: 'margin-top:16px' }, h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям →')));
     return;
   }
