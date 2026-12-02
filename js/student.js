@@ -1,10 +1,10 @@
 import { h, ar, arHl, esc, toast, progressBar, fmtDate } from './ui.js';
 import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements, levelOf } from './content.js';
-import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, startLesson, isMastered, syncFromServer } from './store.js';
+import { state, lessonStatus, masteryPercent, dueElements, setLessonResult, setLessonMeta, recordAnswer, startLesson, isMastered, syncFromServer } from './store.js';
 import { play, playSequence, stop, settings, hasAudio, isSynth } from './audio.js';
 import { buildPractice, buildTest, buildReview, runSequence, recorderWidget } from './exercises.js';
-import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS } from './config.js';
+import { PASS_PERCENT, PER_GROUP_MIN, PER_GROUP_QUESTIONS, RETRY_AFTER_FAILS, RETRY_HOURS } from './config.js';
 
 const STATUS = { passed: ['пройден', 'ok'], current: ['текущий', ''], open: ['доступен', ''], locked: ['закрыт', 'grey'] };
 
@@ -161,6 +161,15 @@ export function viewLesson(root, lessonId, tab = 'learn') {
     } });
   }
   if (tab === 'test') {
+    const until = retryBlockedUntil(lesson);
+    if (until) {
+      body.append(h('div.card.notice', `Две попытки подряд не удались. Следующая попытка откроется ${fmtDate(until)}. Используйте это время для повторения.`), h('a.btn.secondary', { href: '#/review' }, 'К повторению'));
+      return;
+    }
+    if (lesson.exam && !state.progress[lesson.id]?.self) {
+      body.append(h('div.card.notice', 'Сначала выполните часть 1 — самопроверку чтения.'), h('a.btn', { href: `#/lesson/${lesson.id}/learn` }, 'К самопроверке'));
+      return;
+    }
     if (lesson.kind !== 'intro' && lesson.kind !== 'entry' && !practiced) {
       body.append(h('div.card.notice', 'Сначала выполните упражнения этого урока — тест откроется после них.'), h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'К упражнениям'));
       return;
@@ -214,17 +223,53 @@ function renderMatn(body, lesson) {
 }
 
 function renderExam(body, lesson) {
-  body.append(h('h2', 'Часть 1. Тест'), h('div.card.row', h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'Разминка перед тестом →'), h('span.muted.small', 'Тест откроется после разминки.')));
-  body.append(h('h2', 'Часть 2. Матн наизусть'), h('p.muted.small', 'Не подглядывая в текст, запишите каждую главу и отправьте преподавателю. Можно записывать главы в разные дни.'));
-  for (const r of lesson.recite || []) body.append(h('div.card', h('div.spread', h('b', r.label), h('span.ar', { lang: 'ar', style: 'font-size:22px' }, r.ar)), recorderWidget(el(r.id), lesson)));
-  const q = lesson.examRead;
+  const q = lesson.examRead, saved = state.progress[lesson.id]?.self;
+  body.append(h('h2', 'Часть 1. Самопроверка чтения'));
   if (q) {
     const ay = h('div.ayat', { lang: 'ar' });
     for (const a of q.ayat) ay.append(a.ar, ' ', h('span.num', String(a.n)), ' ');
-    body.append(h('h2', 'Часть 3. Чтение Корана'), h('div.sura', h('h3', { lang: 'ar', class: 'ar', style: 'font-size:30px' }, q.name_ar),
-      h('p.muted.small', { style: 'text-align:center;margin:0' }, `сура ${q.name_ru} (${q.sura})`), ay, recorderWidget(el(q.id), lesson)),
+    body.append(h('div.sura', h('h3', { lang: 'ar', class: 'ar', style: 'font-size:30px' }, q.name_ar),
+      h('p.muted.small', { style: 'text-align:center;margin:0' }, `сура ${q.name_ru} (${q.sura})`), ay, recorderWidget(el(q.id), lesson, { rate: false })),
       h('p.muted.small', 'Текст Корана — мединский мусхаф (проект quran-json, источник quranenc.com, CC BY-SA 4.0).'));
   }
+  const answers = saved?.answers ? [...saved.answers] : lesson.selfCheck.map(() => null);
+  const result = h('div');
+  const form = h('div.card.stack', h('b', 'Прослушайте свою запись и честно отметьте по каждому пункту'));
+  const labels = [['yes', 'да'], ['partly', 'не всегда'], ['unsure', 'не уверен(а)']];
+  lesson.selfCheck.forEach((item, i) => {
+    const row = h('div.row');
+    const paint = () => [...row.children].forEach((b, k) => b.classList.toggle('secondary', answers[i] !== labels[k][0]));
+    labels.forEach(([key, label]) => row.append(h('button.btn.sm.secondary', { type: 'button', onclick: () => { answers[i] = key; paint(); } }, label)));
+    paint();
+    form.append(h('div.spread', h('span', { style: 'flex:1;min-width:220px' }, item.q), row));
+  });
+  const showResult = (ans) => {
+    result.innerHTML = '';
+    const weak = lesson.selfCheck.filter((it, i) => ans[i] !== 'yes');
+    result.append(h('div.card.' + (weak.length ? 'notice' : 'info'), weak.length ? [h('b', 'Самопроверка сохранена. Стоит повторить:'), h('ul', weak.map((it) => {
+      const m = it.module && course.data.modules.find((x) => x.id === it.module);
+      return h('li', it.q, m ? [' — ', h('a', { href: `#/lesson/${m.lessons[0].id}` }, m.title)] : null);
+    }))] : 'Самопроверка сохранена: по вашей оценке всё получилось.'),
+    h('div.row', { style: 'margin-top:12px' }, h('a.btn', { href: `#/lesson/${lesson.id}/practice` }, 'Часть 2: разминка и тест →')));
+  };
+  form.append(h('button.btn', { type: 'button', onclick: () => {
+    if (answers.some((x) => !x)) return toast('Отметьте каждый пункт.');
+    setLessonMeta(lesson.id, { self: { t: Date.now(), answers } });
+    recordAnswer({ lesson: lesson.id, type: 'self-exam', el: null, ok: answers.every((x) => x === 'yes') });
+    showResult(answers);
+  } }, 'Сохранить самопроверку'));
+  body.append(form, result);
+  if (saved) showResult(saved.answers);
+  body.append(h('h2', 'Часть 2. Тест'), h('p.muted.small', 'Тест откроется после самопроверки чтения и разминки.'));
+}
+
+// Пауза после нескольких неудач подряд (экзамен и входной тест)
+function retryBlockedUntil(lesson) {
+  if (isStaff() || !(lesson.exam || lesson.kind === 'entry')) return 0;
+  const f = state.progress[lesson.id]?.fails || [];
+  if (f.length < RETRY_AFTER_FAILS) return 0;
+  const until = f[f.length - 1] + RETRY_HOURS * 3600e3;
+  return until > Date.now() ? until : 0;
 }
 
 function renderLearn(body, lesson) {
@@ -232,8 +277,6 @@ function renderLearn(body, lesson) {
   if (lesson.matn) renderMatn(body, lesson);
   if (lesson.kind === 'entry') {
     if (lessonStatus(lesson) === 'passed') body.append(h('div.card.info', 'Входной тест вам не нужен: предыдущий уровень уже пройден или зачтён.'));
-    const r = lesson.readId && el(lesson.readId);
-    if (r) body.append(h('div.card', h('b', 'По желанию: запишите чтение для преподавателя'), h('p.muted.small', `Прочитайте суру ${r.label.replace('сура ', '«')}» вслух и отправьте запись — преподаватель оценит чтение. На результат теста это не влияет.`), recorderWidget(r, lesson)));
     body.append(h('div.row', { style: 'margin-top:16px' }, h('a.btn', { href: `#/lesson/${lesson.id}/test` }, 'К тесту →')));
     return;
   }
@@ -334,9 +377,13 @@ function renderTest(body, lesson, root) {
       }
     } else if (lesson.kind === 'entry') {
       setLessonResult(lesson.id, score, passed);
+      setLessonMeta(lesson.id, { fails: passed ? [] : [...(state.progress[lesson.id]?.fails || []), Date.now()].slice(-RETRY_AFTER_FAILS) });
       // зачёт всех уроков предыдущих уровней
       if (passed) for (const l of course.lessons) if (levelOf(l) < levelOf(lesson) && state.progress[l.id]?.status !== 'passed') setLessonResult(l.id, 0, true, 'зачтено по входному тесту');
-    } else setLessonResult(lesson.id, score, passed);
+    } else {
+      setLessonResult(lesson.id, score, passed);
+      if (lesson.exam) setLessonMeta(lesson.id, { fails: passed ? [] : [...(state.progress[lesson.id]?.fails || []), Date.now()].slice(-RETRY_AFTER_FAILS) });
+    }
 
     body.innerHTML = '';
     const card = h('div.card.stack', h('h2', passed ? 'Тест пройден' : 'Тест пока не пройден'), h('p', `Результат: ${okCount} из ${res.length} (${score}%).`));
@@ -345,7 +392,7 @@ function renderTest(body, lesson, root) {
     card.append(tbl);
     if (passed) {
       const nx = nextLesson(lesson.id);
-      card.append(h('p.feedback.ok', lesson.kind === 'entry' ? 'Входной тест пройден. Уроки предыдущего уровня зачтены, уровень открыт.' : lesson.exam ? 'Тест уровня сдан. Уровень считается пройденным после зачёта преподавателя по матну наизусть и чтению Корана. Это не иджаза.' : lesson.kind === 'review' ? 'Модуль освоен на слух и по узнаванию. Чтение подтверждает преподаватель по вашим записям.' : 'Следующий урок открыт.'));
+      card.append(h('p.feedback.ok', lesson.kind === 'entry' ? 'Входной тест пройден. Уроки предыдущего уровня зачтены, уровень открыт.' : lesson.exam ? 'Экзамен сдан, уровень пройден. Продолжайте повторять бейты: приложение будет возвращать их по расписанию.' : lesson.kind === 'review' ? 'Модуль освоен на слух и по узнаванию. Чтение подтверждает преподаватель по вашим записям.' : 'Следующий урок открыт.'));
       if (wrongIds.length) card.append(h('p.small.muted', 'Ошибки попадут в повторение.'));
       card.append(h('div.row', nx ? h('a.btn', { href: `#/lesson/${nx.id}` }, 'Следующий урок →') : h('a.btn', { href: '#/' }, 'На главную'), h('a.btn.secondary', { href: '#/' }, 'К урокам')));
     } else {

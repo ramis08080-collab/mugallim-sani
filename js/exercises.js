@@ -1,6 +1,7 @@
 // Генерация и показ упражнений. Сложность растёт: 2 варианта → 4 варианта → соединение → две записи → чтение.
 import { h, ar, arHl, shuffle, toast } from './ui.js';
 import { hasAudio, isSynth, play, stop, settings, startRecording, playBlob } from './audio.js';
+import { SELF_CHECK_LEVELS } from './config.js';
 import { lessonElements, knownUpTo, quranRef, course, el, lessonRules, levelElements, levelOf } from './content.js';
 import { recordAnswer } from './store.js';
 import { PER_GROUP_QUESTIONS } from './config.js';
@@ -47,9 +48,16 @@ function ruleSpec(target, nOptions) {
 const allBayts = () => course.lessons.flatMap((l) => (l.items || []).filter((i) => i.kind === 'bayt')).map((i) => el(i.id));
 const baytWords = (t) => t.split(/\s+/).filter((w) => w.replace(/[\u064B-\u0652\u0670]/g, '').length > 1);
 
-function baytSpec(target) {
+export const selfMode = (lesson, t) => SELF_CHECK_LEVELS.includes(levelOf((t && course.lessonById.get(t.lesson)) || lesson));
+
+function baytSpec(target, mode) {
   const others = allBayts().filter((b) => b.id !== target.id);
-  if (Math.random() < 0.5 && others.length >= 3) {
+  mode = mode || ['next', 'gap', 'build'][Math.floor(Math.random() * 3)];
+  if (mode === 'build') {
+    const words = (target.sadr + ' ' + target.ajuz).split(/\s+/).filter(Boolean);
+    return { type: 'bayt', mode: 'build', target, words, tiles: shuffle(words.map((w, i) => ({ w, i }))), group: target.group };
+  }
+  if (mode === 'next' && others.length >= 3) {
     const opts = shuffle([target.ajuz, ...shuffle(others.map((b) => b.ajuz)).slice(0, 3)]);
     return { type: 'bayt', mode: 'next', target, options: opts, answer: target.ajuz, group: target.group };
   }
@@ -117,7 +125,9 @@ export function buildTest(lesson) {
     // экзамен уровня: поровну правила и бейты из всех модулей уровня
     const all = levelElements(levelOf(lesson));
     const pick = (kind, n) => shuffle(all.filter((e) => e.kind === kind)).slice(0, n).map((e) => chooseSpec(e, pool, 4)).filter(Boolean);
-    return { questions: shuffle([...pick('rule', 20), ...pick('bayt', 10)]), gated: [] };
+    const half = Math.round((lesson.questions || 40) / 2);
+    const bayts = shuffle(all.filter((e) => e.kind === 'bayt')).slice(0, half).map((e, i) => baytSpec(e, ['build', 'next', 'build', 'gap'][i % 4])).filter(Boolean);
+    return { questions: shuffle([...pick('rule', half), ...bayts]), gated: [] };
   }
   if (lesson.kind !== 'lesson') return buildMixedTest(moduleElementsOf(lesson).filter((e) => e.kind !== 'name'), pool, lesson.kind === 'intro' ? 15 : 14);
   const fresh = lessonElements(lesson);
@@ -248,7 +258,35 @@ function renderRule(box, spec, { finish, continueBtn, test }) {
   box.append(opts);
 }
 
-function renderBayt(box, spec, { finish, continueBtn, test }) {
+// Собрать бейт из слов: нажимайте слова по порядку; нажатие на поставленное слово возвращает его обратно
+function renderBuild(box, spec, { finish, continueBtn, test }) {
+  const t = spec.target;
+  const line = h('div.build-line', { lang: 'ar' }), bank = h('div.build-bank', { lang: 'ar' });
+  const placed = [];
+  let done = false;
+  const check = h('button.btn', { type: 'button', disabled: true, style: 'margin-top:12px' }, 'Проверить');
+  const paint = () => {
+    line.innerHTML = ''; bank.innerHTML = '';
+    if (!placed.length) line.append(h('span.muted.small', { lang: 'ru' }, 'Здесь появится бейт'));
+    placed.forEach((x, k) => line.append(h('button.tile', { type: 'button', onclick: () => { if (done) return; placed.splice(k, 1); paint(); } }, x.w)));
+    spec.tiles.filter((x) => !placed.includes(x)).forEach((x) => bank.append(h('button.tile', { type: 'button', onclick: () => { if (done) return; placed.push(x); paint(); } }, x.w)));
+    check.disabled = placed.length !== spec.tiles.length;
+  };
+  check.onclick = () => {
+    if (done) return; done = true;
+    const ok = placed.every((x, k) => x.w === spec.words[k]);
+    line.classList.add(ok ? 'correct' : 'wrong'); check.remove();
+    finish(ok, t);
+    box.append(test ? h('div.feedback.info', 'Ответ записан.') : h('div.feedback.' + (ok ? 'ok' : 'bad'), ok ? 'Верно!' : ['Неверно. Бейт целиком: ', h('span', { lang: 'ar', class: 'ar' }, `${t.sadr} ٭ ${t.ajuz}`)]),
+      !test && t.tr ? h('p.muted.small', 'Смысл: ' + t.tr) : null, continueBtn());
+  };
+  box.append(h('p', `Бейт ${t.n}: соберите его из слов по порядку`), line, bank, check);
+  paint();
+}
+
+function renderBayt(box, spec, ctx) {
+  if (spec.mode === 'build') return renderBuild(box, spec, ctx);
+  const { finish, continueBtn, test } = ctx;
   const t = spec.target;
   const gapped = spec.mode === 'gap' ? t.ajuz.replace(spec.word, ' ____ ') : '…';
   box.append(h('p', spec.mode === 'next' ? `Бейт ${t.n}: выберите второе полустишие` : `Бейт ${t.n}: какое слово пропущено?`),
@@ -336,13 +374,14 @@ function renderRead(box, spec, { continueBtn, lesson }) {
   if (isSynth(t.id)) box.append(h('p.notice', 'Сейчас звучит черновой синтез, а не чтец. Сверяйте произношение с преподавателем.'));
   box.append(controls);
   box.append(recorderWidget(t, lesson));
-  box.append(h('p.muted.small', 'Это упражнение не ставит оценку: правильность чтения подтверждает преподаватель.'), continueBtn());
+  box.append(h('p.muted.small', selfMode(lesson, t) ? 'Это самопроверка: запишите себя, прослушайте и честно оцените. То, что не получилось, вернётся на повторение.' : 'Это упражнение не ставит оценку: правильность чтения подтверждает преподаватель.'), continueBtn());
 }
 
 // Виджет записи: записать → прослушать → сравнить → отправить преподавателю
-export function recorderWidget(t, lesson) {
+export function recorderWidget(t, lesson, { rate = true } = {}) {
+  const self = selfMode(lesson, t);
   const wrap = h('div.card', { style: 'background:#fafaf7' });
-  const status = h('span.muted.small', 'Запись остаётся на вашем устройстве, пока вы сами не отправите её.');
+  const status = h('span.muted.small', self ? 'Запись остаётся только на вашем устройстве и никуда не отправляется.' : 'Запись остаётся на вашем устройстве, пока вы сами не отправите её.');
   let blob = null, rec = null;
   const recBtn = h('button.btn', { type: 'button' }, '● Записать себя');
   const mine = h('button.btn.secondary', { type: 'button', disabled: true }, '▶ Моя запись');
@@ -369,6 +408,20 @@ export function recorderWidget(t, lesson) {
     try { await sendSubmission(lesson.id, t.id, blob); status.textContent = 'Отправлено. Ответ преподавателя появится в разделе «Мои записи».'; }
     catch (e) { status.textContent = 'Не удалось отправить: ' + (e.message || e); send.disabled = false; }
   };
-  wrap.append(h('div.row', recBtn, mine, compare, send), h('p', status));
+  if (!self) { wrap.append(h('div.row', recBtn, mine, compare, send), h('p', status)); return wrap; }
+  // самостоятельная аттестация: вместо отправки — честная самооценка
+  wrap.append(h('div.row', recBtn, mine, compare), h('p', status));
+  if (rate) {
+    const row = h('div.row');
+    const opts = [['ok', 'Получилось', true], ['bad', 'Есть ошибки', false], ['unsure', 'Не уверен(а)', false]];
+    let rated = false;
+    for (const [key, label, ok] of opts) row.append(h('button.btn.sm.secondary', { type: 'button', onclick: (ev) => {
+      if (rated) return; rated = true;
+      [...row.children].forEach((b) => (b.disabled = true)); ev.target.classList.remove('secondary');
+      recordAnswer({ lesson: lesson.id, type: 'self-' + key, el: t.id, ok });
+      status.textContent = ok ? 'Отмечено: получилось.' : 'Отмечено. Этот пример вернётся на повторение.';
+    } }, label));
+    wrap.append(h('p.small', { style: 'margin:8px 0 4px' }, 'Сравните себя с образцом и оцените:'), row);
+  }
   return wrap;
 }

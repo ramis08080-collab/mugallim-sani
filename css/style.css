@@ -159,3 +159,11 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 14px; }
 .options.wide { grid-template-columns: 1fr; }
 .options.wide .option, .card .options .option { overflow-wrap: anywhere; }
 .tbl.words { width: auto; } .tbl.words td { padding-right: 18px; }
+
+/* Сборка бейта из слов */
+.build-line, .build-bank { direction: rtl; display: flex; flex-wrap: wrap; gap: 8px; padding: 12px; border-radius: 12px; min-height: 64px; align-items: center; }
+.build-line { border: 2px dashed var(--line); margin: 12px 0; background: #fff; }
+.build-line.correct { border-color: #2e7d32; background: #edf7ee; }
+.build-line.wrong { border-color: #c62828; background: #fdecea; }
+.tile { font-family: var(--ar); font-size: 24px; line-height: 1.6; padding: 4px 12px; border: 1px solid var(--line); border-radius: 10px; background: #fafaf7; cursor: pointer; color: var(--ink); }
+.tile:hover { border-color: var(--brand, #2f6f5e); }

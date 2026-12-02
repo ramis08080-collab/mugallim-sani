@@ -76,18 +76,33 @@ async function groupView(body, groupId) {
 }
 
 async function studentView(body, id) {
-  const [{ data: p }, prog, mast, att, subs] = await Promise.all([
+  const [{ data: p }, prog, mast, att, subs, self] = await Promise.all([
     sb.from('profiles').select('*').eq('id', id).single(),
     sb.from('lesson_progress').select('*').eq('user_id', id),
     sb.from('mastery').select('*').eq('user_id', id),
     sb.from('attempts').select('*').eq('user_id', id).order('created_at', { ascending: false }).limit(60),
     sb.from('submissions').select('*').eq('student_id', id).order('created_at', { ascending: false }),
+    sb.from('attempts').select('lesson_id,exercise_type,element_id,correct,created_at').eq('user_id', id).like('exercise_type', 'self-%').order('created_at', { ascending: false }).limit(500),
   ]);
   if (!p) return body.append(h('p', 'Нет доступа к этому ученику.'));
   body.append(h('h2', p.full_name || 'Ученик'));
   const pmap = Object.fromEntries((prog.data || []).map((r) => [r.lesson_id, r]));
   body.append(h('div.card', h('h3', 'Уроки'), h('table.tbl', h('tr', h('th', 'Урок'), h('th', 'Статус'), h('th', 'Лучший тест')),
     course.lessons.map((l) => { const r = pmap[l.id]; return h('tr', h('td', l.title), h('td', r ? (r.status === 'passed' ? h('span.badge.ok', 'пройден') : h('span.badge', 'начат')) : h('span.badge.grey', '—')), h('td', r?.best_score ? r.best_score + '%' : '')); }))));
+  // слабые места: элементы с наибольшим числом ошибок
+  const weak = (mast.data || []).filter((r) => r.wrong_count > 0 && el(r.element_id)).sort((a, b) => b.wrong_count - a.wrong_count).slice(0, 12);
+  body.append(h('div.card', h('h3', 'Слабые места'), weak.length ? h('table.tbl', h('tr', h('th', 'Элемент'), h('th', 'Что это'), h('th', 'Урок'), h('th', 'Ошибок'), h('th', 'Верно')),
+    weak.map((r) => { const e = el(r.element_id); return h('tr', h('td.ar', { lang: 'ar' }, e.ar), h('td.small', e.label || ''), h('td.small', course.lessonById.get(e.lesson)?.title || ''), h('td', String(r.wrong_count)), h('td', String(r.correct_count))); }))
+    : h('p.muted', 'Ошибок пока нет.')));
+  // самопроверка чтения (уровни с самостоятельной аттестацией)
+  const sc = self.data || [];
+  if (sc.length) {
+    const n = (t) => sc.filter((r) => r.exercise_type === t).length;
+    const exam = sc.find((r) => r.exercise_type === 'self-exam');
+    body.append(h('div.card', h('h3', 'Самопроверка чтения'), h('p', `Ученик сам оценил своё чтение: «получилось» — ${n('self-ok')}, «есть ошибки» — ${n('self-bad')}, «не уверен» — ${n('self-unsure')}.`),
+      exam ? h('p', `Самопроверка на экзамене (${fmtDate(exam.created_at)}): ${exam.correct ? 'по всем пунктам «да»' : 'есть пункты «не всегда» или «не уверен»'}.`) : null,
+      h('p.muted.small', 'Это самооценка ученика, преподаватель записи не слушает. Сравните её с результатами тестов: если самооценка высокая, а в тестах много ошибок — ученику стоит повторить материал.')));
+  }
   const mmap = Object.fromEntries((mast.data || []).map((r) => [r.element_id, r]));
   const vmap = {};
   for (const s of subs.data || []) if (s.verdict && !vmap[s.element_id]) vmap[s.element_id] = s.verdict;

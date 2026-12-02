@@ -241,11 +241,11 @@ def build(eid):
         modules.append({'id': mid, 'level': 2, 'status': 'draft', 'title': M['title'],
                         'source': f'«Тухфат аль-Атфаль», бейты {a}–{b}', 'lessons': lessons})
     modules[0]['lessons'].insert(0, {
-        'id': 't2-entry', 'title': 'Входной тест на уровень 2', 'kind': 'entry', 'page': '', 'pass': 85, 'questions': 30, 'readId': 'sura-1', 'items': [],
+        'id': 't2-entry', 'title': 'Входной тест на уровень 2', 'kind': 'entry', 'page': '', 'pass': 85, 'questions': 30, 'items': [],
         'text': ['Этот тест — для тех, кто уже умеет читать Коран по-арабски и хочет начать сразу с «Тухфы», не проходя уровень 1.',
                  'В тесте 30 вопросов по материалу уровня 1: буквы, чтение слогов и слов с огласовками, основные правила. Чтобы пройти, нужно не меньше 85 % верных ответов. Подсказок нет; вопросы каждый раз разные.',
                  'Если тест пройден, все уроки уровня 1 будут отмечены как зачтённые, и откроется первый урок уровня 2. К урокам уровня 1 можно вернуться в любой момент.',
-                 'Если тест не пройден — ничего страшного: пройдите уровень 1 или попробуйте ещё раз позже.']})
+                 'Если тест не пройден — ничего страшного: пройдите уровень 1 или попробуйте ещё раз. После двух неудач подряд следующая попытка откроется через сутки.']})
     if covered != list(range(1, 62)):
         errors.append(f'бейты покрыты не по порядку или не все: {covered}')
     # экзамен уровня
@@ -253,11 +253,12 @@ def build(eid):
     first = {}
     for i, (ch, *_r) in enumerate(tuhfa_matn.BAYTS, 1):
         first.setdefault(ch, [i, i])[1] = i
-    recite = [{'id': f'tuhfa-ch-{key}', 'ar': ar_t, 'label': f'наизусть: {ru} (' + (f'бейты {first[key][0]}–{first[key][1]}' if first[key][0] != first[key][1] else f'бейт {first[key][0]}') + ')'} for key, ar_t, ru in tuhfa_matn.CHAPTERS]
+    recite_unused = [{'id': f'tuhfa-ch-{key}', 'ar': ar_t, 'label': f'наизусть: {ru} (' + (f'бейты {first[key][0]}–{first[key][1]}' if first[key][0] != first[key][1] else f'бейт {first[key][0]}') + ')'} for key, ar_t, ru in tuhfa_matn.CHAPTERS]
     s = E['sura']
     n_ay = len(tajweed._Q[s - 1]['verses'])
     modules[-1]['lessons'].append({'id': 't2-exam', 'title': E['title'], 'kind': 'review', 'exam': True, 'page': 'бейты 1–61', 'pass': 85,
-                                   'text': E['text'], 'items': [], 'recite': recite,
+                                   'text': E['text'], 'items': [], 'questions': 40,
+                                   'selfCheck': [{'q': q, 'module': m} for q, m in E['selfCheck']],
                                    'examRead': {'id': 'tuhfa-exam-read', 'sura': s, 'name_ru': SURA_RU[s], 'name_ar': sura_name_ar(s),
-                                                'label': f'экзамен: чтение суры {SURA_RU[s]}', 'ayat': [{'n': a, 'ar': ayah(s, a)} for a in range(1, n_ay + 1)]}})
+                                                'label': f'самопроверка: чтение суры {SURA_RU[s]}', 'ayat': [{'n': a, 'ar': ayah(s, a)} for a in range(1, n_ay + 1)]}})
     return modules, errors

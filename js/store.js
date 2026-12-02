@@ -71,7 +71,7 @@ export async function syncFromServer() {
   for (const r of p.data || []) {
     const local = state.progress[r.lesson_id];
     const passed = r.status === 'passed' || local?.status === 'passed';
-    state.progress[r.lesson_id] = { status: passed ? 'passed' : 'started', best: Math.max(r.best_score, local?.best || 0),
+    state.progress[r.lesson_id] = { ...local, status: passed ? 'passed' : 'started', best: Math.max(r.best_score, local?.best || 0),
       passedAt: local?.passedAt || (r.passed_at ? Date.parse(r.passed_at) : null), note: local?.note };
   }
   if (a.data?.length) {
@@ -97,6 +97,14 @@ export function recordAnswer({ lesson, type, el, ok, test = false }) {
   saveLocal();
   enqueue({ t: 'attempt', row: { lesson_id: lesson, exercise_type: type, element_id: el || null, correct: ok, is_test: test } });
   if (el) enqueue({ t: 'mastery', id: el });
+}
+
+// Отметки, которые хранятся только на устройстве: самопроверка экзамена, неудачные попытки
+export function setLessonMeta(lessonId, patch) {
+  const p = state.progress[lessonId] || { status: 'started', best: 0, passedAt: null };
+  Object.assign(p, patch);
+  state.progress[lessonId] = p;
+  saveLocal();
 }
 
 export function setLessonResult(lessonId, score, passed, note) {
