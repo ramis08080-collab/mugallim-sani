@@ -6,6 +6,14 @@
   <title>Мугаллим сани — чтение Корана</title>
   <meta name="description" content="Обучение чтению Корана с нуля по книге «Муаллим сани»">
   <meta name="theme-color" content="#1f5f4a">
+  <script>
+    (function () {
+      var t = localStorage.getItem('ms:theme') || 'green', r = document.documentElement;
+      if (t === 'auto') t = matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'green';
+      r.dataset.theme = t;
+      if (localStorage.getItem('ms:arsize') === 'large') r.dataset.ar = 'large';
+    })();
+  </script>
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icons/icon-192.png">

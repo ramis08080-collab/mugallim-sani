@@ -1,4 +1,4 @@
-import { h, ar, arHl, esc, toast, progressBar, fmtDate } from './ui.js';
+import { h, ar, arHl, esc, toast, progressBar, fmtDate, applyLook } from './ui.js';
 import { sb, session, loadSession, isStaff } from './db.js';
 import { course, el, lessonElements, nextLesson, quranRef, courseElements, levelOf } from './content.js';
 import { normLevel, today, neededSteps, stepsDone } from './day.js';
@@ -258,7 +258,7 @@ function renderMatn(body, lesson) {
   if (lesson.words?.length) body.append(h('h3', 'Пословно'), h('div.card', h('table.tbl.words', lesson.words.map((w) => h('tr', h('td.ar', { lang: 'ar' }, w.ar), h('td', w.ru))))));
   for (const sec of lesson.sections || []) body.append(h('div.card.stack', h('h3', { style: 'margin:0' }, sec.h), sec.p.map((x) => h('p', { style: 'margin:0' }, x))));
   if (lesson.mistakes?.length) body.append(h('div.card.notice', h('b', 'Частые ошибки русскоязычных'), h('ul', lesson.mistakes.map((x) => h('li', x)))));
-  if (isStaff() && lesson.notes?.length) body.append(h('div.card', { style: 'border-color:#c9a227;background:#fffbea' }, h('b', '⚠ Для преподавателя (ученики этого не видят)'), h('ul', lesson.notes.map((x) => h('li', x)))));
+  if (isStaff() && lesson.notes?.length) body.append(h('div.card', { style: 'border-color:var(--note-line);background:var(--note)' }, h('b', '⚠ Для преподавателя (ученики этого не видят)'), h('ul', lesson.notes.map((x) => h('li', x)))));
 }
 
 function renderExam(body, lesson) {
@@ -537,6 +537,13 @@ export async function viewSettings(root) {
   const tr = h('input', { type: 'checkbox', style: 'width:auto', checked: settings.translit, onchange: (e) => (settings.translit = e.target.checked) });
   root.append(h('div.card', h('h3', 'Обучение'), h('label', { style: 'display:flex;gap:8px;align-items:center;color:var(--ink)' }, tr, 'Показывать русскую транслитерацию под слогами'),
     h('p.muted.small', 'По умолчанию выключено, чтобы ученик читал по арабским буквам, а не по русским.')));
+
+  const theme = localStorage.getItem('ms:theme') || 'green', big = localStorage.getItem('ms:arsize') === 'large';
+  const pick = (key, cur, opts) => h('div.row', opts.map(([v, label]) => h('button.btn.sm' + (v === cur ? '' : '.secondary'), { type: 'button', onclick: () => { localStorage.setItem(key, v); applyLook(); viewSettings(root); } }, label)));
+  root.append(h('div.card', h('h3', 'Оформление'), h('label', 'Тема'), pick('ms:theme', theme, [['green', 'Зелёная'], ['night', 'Ночная'], ['sepia', 'Пергамент'], ['auto', 'Как на устройстве']]),
+    h('label', 'Арабский текст'), pick('ms:arsize', big ? 'large' : 'normal', [['normal', 'Обычный'], ['large', 'Крупный']]),
+    h('div.bayt-ar', { lang: 'ar', style: 'justify-content:center;margin-top:10px' }, 'بِسۡمِ ٱللَّهِ ٱلرَّحۡمَٰنِ ٱلرَّحِيمِ'),
+    h('p.muted.small', 'Настройка хранится на этом устройстве. «Как на устройстве» включает ночную тему, когда телефон в тёмном режиме.')));
 
   const { data: langs } = await sb.from('languages').select('code,name,enabled').order('sort');
   const avail = (langs || []).filter((l) => l.enabled || isStaff());

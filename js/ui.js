@@ -57,3 +57,14 @@ export function arHl(text, hl) {
   span.append(text.slice(0, i), mark, text.slice(i + hl.length));
   return span;
 }
+
+// Оформление: тема и размер арабского текста (хранятся на устройстве)
+const TOP = { green: '#1f5f4a', night: '#10231b', sepia: '#6b4a22' };
+export function applyLook() {
+  const r = document.documentElement, pref = localStorage.getItem('ms:theme') || 'green';
+  const t = pref === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'night' : 'green') : pref;
+  r.dataset.theme = t;
+  if (localStorage.getItem('ms:arsize') === 'large') r.dataset.ar = 'large'; else delete r.dataset.ar;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', TOP[t] || TOP.green);
+}
+matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', applyLook);

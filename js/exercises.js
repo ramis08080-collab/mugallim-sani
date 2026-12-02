@@ -401,7 +401,7 @@ function renderRead(box, spec, { continueBtn, lesson }) {
 // Виджет записи: записать → прослушать → сравнить → отправить преподавателю
 export function recorderWidget(t, lesson, { rate = true, srs = true } = {}) {
   const self = selfMode(lesson, t);
-  const wrap = h('div.card', { style: 'background:#fafaf7' });
+  const wrap = h('div.card', { style: 'background:var(--chip)' });
   const status = h('span.muted.small', self ? 'Запись остаётся только на вашем устройстве и никуда не отправляется.' : 'Запись остаётся на вашем устройстве, пока вы сами не отправите её.');
   let blob = null, rec = null;
   const recBtn = h('button.btn', { type: 'button' }, '● Записать себя');
