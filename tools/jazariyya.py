@@ -1214,13 +1214,13 @@ def build(eid):
                 l['page'] = ''
             lessons.append({'id': f'{mid}-test', 'title': M['test'], 'kind': 'review', 'page': '', 'pass': 80, 'matnAll': True,
                             'text': ['Итоговый тест модуля: сакты, басмаля, мадды и особые слова Хафса.'], 'items': []})
-            modules.append({'id': mid, 'level': 3, 'status': 'draft', 'title': M['title'], 'source': 'по шархам «Джазарии»', 'lessons': lessons})
+            modules.append({'id': mid, 'level': 3, 'title': M['title'], 'source': 'по шархам «Джазарии»', 'lessons': lessons})
             continue
         a, b = M['range']
         if M['test']:
             lessons.append({'id': f'{mid}-test', 'title': M['test'], 'kind': 'review', 'page': f'бейты {a}–{b}', 'pass': 80, 'matnAll': True,
                             'text': [f'Итоговый тест модуля: правила и бейты {a}–{b}. Перед тестом повторите бейты по памяти.'], 'items': []})
-        modules.append({'id': mid, 'level': 3, 'status': 'draft', 'title': M['title'],
+        modules.append({'id': mid, 'level': 3, 'title': M['title'],
                         'source': f'«аль-Джазарийя», бейты {a}–{b}', 'lessons': lessons})
     if covered != list(range(1, 108)):
         errors.append(f'Джазария: бейты покрыты не по порядку или не все: {covered}')
