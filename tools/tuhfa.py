@@ -166,7 +166,7 @@ def find_hl(exact, plain):
     return None
 
 
-def _lesson(eid, errors, bayts, mid, n, L, rules, tr, chapter_of):
+def _lesson(eid, errors, bayts, mid, n, L, rules, tr, chapter_of, prefix='tuhfa'):
     lid = f'{mid}-l{n}'
     a, b = L['bayts']
     matn, bayt_items = [], []
@@ -175,7 +175,7 @@ def _lesson(eid, errors, bayts, mid, n, L, rules, tr, chapter_of):
         if k not in tr:
             errors.append(f'{lid}: нет перевода бейта {k}')
         matn.append({'n': k, 'sadr': sadr, 'ajuz': ajuz, 'tr': tr.get(k, ''), 'page': page})
-        bayt_items.append({'id': f'tuhfa-b{k}', 'ar': sadr, 'sadr': sadr, 'ajuz': ajuz, 'n': k, 'tr': tr.get(k, ''),
+        bayt_items.append({'id': f'{prefix}-b{k}', 'ar': sadr, 'sadr': sadr, 'ajuz': ajuz, 'n': k, 'tr': tr.get(k, ''),
                            'group': 'матн', 'label': f'бейт {k}', 'kind': 'bayt'})
     items, seen = [], set()
     for it in L['items']:

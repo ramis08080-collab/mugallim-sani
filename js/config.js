@@ -13,7 +13,7 @@ export const REVIEW_DAYS = [1, 3, 7, 14, 30]; // интервалы повтор
 export const ERROR_TYPES = ['махрадж (место выхода звука)', 'огласовка', 'долгота', 'перепутана буква', 'другое'];
 
 // Уровни с самостоятельной аттестацией: записи не отправляются преподавателю, ученик оценивает чтение сам.
-export const SELF_CHECK_LEVELS = [1, 2];
+export const SELF_CHECK_LEVELS = [1, 2, 3];
 // После стольких неудач подряд следующая попытка экзамена или входного теста — через RETRY_HOURS часов.
 export const RETRY_AFTER_FAILS = 2;
 export const RETRY_HOURS = 24;
